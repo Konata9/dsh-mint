@@ -93,10 +93,17 @@ npm run lint         # ESLint（flat config）
 npm run format:check # Prettier 检查
 npm run format       # 用 Prettier 重写
 npm run check        # lint + 格式检查 + 测试
+npm run setup        # 安装 Husky 钩子（npm install 后执行一次）
 ```
 
 Prettier（`.prettierrc.json`）负责格式，ESLint（`eslint.config.js`，含 `eslint-config-prettier`）负责正确性规则，
 `.editorconfig` 保持编辑器一致。
+
+包内不含安装脚本，安装时不会执行项目脚本，也不需要构建授权。`npm install` 后执行一次
+`npm run setup` 安装 Husky 钩子；`.husky/pre-commit` 通过 `lint-staged`
+只对本次暂存的文件执行格式化与自动修复。GitHub Actions
+（`.github/workflows/ci.yml`）在推送到 `main` 和每个 Pull Request 上，用
+Node 20 与 22 运行 `npm run check`。
 
 ## 许可
 

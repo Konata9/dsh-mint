@@ -115,10 +115,17 @@ npm run lint         # ESLint (flat config)
 npm run format:check # Prettier check
 npm run format       # rewrite with Prettier
 npm run check        # lint + format check + tests
+npm run setup        # install the Husky hooks (once, after npm install)
 ```
 
 Prettier (`.prettierrc.json`) owns formatting and ESLint (`eslint.config.js`, with
 `eslint-config-prettier`) owns correctness rules; `.editorconfig` keeps editors consistent.
+
+The package ships no install script, so installing it runs none of the project's scripts and
+needs no build authorization. Run `npm run setup` once after `npm install` to install the Husky
+hooks; `.husky/pre-commit` runs `lint-staged`, so a commit formats and fixes only the files it
+stages. GitHub Actions (`.github/workflows/ci.yml`) runs `npm run check` on Node 20 and 22 for
+every push to `main` and every pull request.
 
 ## License
 
