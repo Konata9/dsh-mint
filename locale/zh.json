@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-mint",
+    "description": "用 Opt/Alt + M 打开一个精简的 Spotlight 风格面板来切换 Workspace。输入即可按标题或路径过滤，用方向键移动，回车打开所选 Workspace 中最近更新的会话，Esc、再按一次 Opt/Alt + M 或点击面板外部即可关闭。面板没有遮罩层，不影响窗口其它区域。默认键位声明在 Desktop 的 macOS、Windows 与 Linux；所有 Web 端 DSH 都不接受仅 Alt 的组合，因此命令存在但默认不绑定。Linux Desktop 上该键经由页面派发，焦点在终端时不会触发。可在 设置 -> 通用 -> 编辑快捷键 中重新绑定。输入法组字中或死键待定时，该按键会交给应用本身，面板不会打开。需要 DSH 0.3.x。"
+  }
+}

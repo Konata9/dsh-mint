@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-mint",
+    "description": "Switch workspaces from a small Spotlight-style panel opened with Opt/Alt + M. Type to filter workspaces by title or path, move with the arrow keys, press Enter to open the most recently updated session of the selected workspace, and press Escape, Opt/Alt + M again, or a click outside the panel to close. The panel has no backdrop and leaves the rest of the window usable. The key is declared for Desktop on macOS, Windows and Linux; every Web profile is left unbound because DSH rejects an Alt-only combination there. On Linux Desktop the key is delivered through the page, so it does not fire while the terminal has focus. Rebind it in Settings -> General -> Edit shortcuts. While an input method is composing, or a dead key is pending, the key reaches the application and the panel does not open. Requires DSH 0.3.x."
+  }
+}

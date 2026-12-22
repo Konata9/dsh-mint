@@ -1,0 +1,3 @@
+- insert:
+    - id: mint
+      name: '@konata9/dsh-mint'
