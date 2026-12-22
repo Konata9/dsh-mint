@@ -1,7 +1,8 @@
 # @konata9/dsh-mint
 
 Press **Opt/Alt + M** to open a small Spotlight-style panel and switch between DeepSeek Harness
-**workspaces**. Type to filter, move with the arrow keys, press Enter to jump.
+**workspaces**. Type to filter, move with the arrow keys, press Enter to enter a workspace and pick
+a session.
 
 [中文](README.zh.md) · MIT · DSH `0.3.x`
 
@@ -16,17 +17,28 @@ panel in DSH's floating overlay layer.
   characters are highlighted in the row.
 - **Recency first.** With an empty query the workspaces are listed by their most recently updated
   session. A workspace without sessions falls back to its creation date.
-- **Enter opens the most recent session** of the selected workspace — the unarchived session with
-  the newest `updatedAt`, which is what a tab switcher would land on. A workspace with no usable
-  session falls back to DSH's own "open this workspace" navigation, which opens its blank session.
+- **Enter or a click enters the workspace.**
+  - A workspace **without sessions** is entered right away with a **new session** — DSH's own New
+    Session in that workspace.
+  - A workspace **with sessions** shows its **session list** instead: one row per session, newest
+    first, with a **New session** button and the `⌘/Ctrl + Enter` hint in the header. `Enter` or a
+    click opens the selected session; `⌘/Ctrl + Enter` (or the button) starts a new session in that
+    workspace; `Esc` goes back to the workspace list with the query and the selection kept.
+- **New session means DSH's New Session**: it reuses the workspace's reusable blank session (keeping
+  its unsent draft) and creates a new session only when there is none.
+- **DSH's own visibility rules.** A workspace lists the sessions DSH itself would show there:
+  unarchived, not `subagent` or `side` conversations, and not provisional blank sessions. The
+  number on the right of a workspace row is that same count. A workspace whose sessions are all
+  archived, blank or side conversations counts as "without sessions".
 - **Keyboard first.** `↑` / `↓` move the selection without wrapping, `Enter` switches, `Escape`
-  closes. A pointer that sweeps over the list cannot steal the selection for 200 ms after a
-  keyboard step.
+  closes (or goes back from the session list). A pointer that sweeps over the list cannot steal the
+  selection for 200 ms after a keyboard step.
 - **No backdrop.** The panel is one card near the top of the window; the rest of the window stays
   visible and usable. Clicking outside the card closes it.
 
 The panel shows the workspace title, its path, a **Current** badge for the workspace whose session
-is on screen, and the number of unarchived sessions.
+is on screen, and the number of listed sessions. Session rows show the session title, a brand dot
+for a running session, and a **Current** badge for the session on screen.
 
 ## Shortcut
 
@@ -67,12 +79,15 @@ new combination.
 
 ## Limits
 
-- DSH has no "switch to this workspace's last session" action. The plugin picks the unarchived
-  session with the newest `updatedAt` from the client snapshots; a session that is not in the
-  snapshot yet is treated as unavailable.
-- A workspace whose sessions are all archived opens its blank session through DSH's own navigation.
-- The panel does not page: the list scrolls, and a very long workspace list is scrolled with the
-  keyboard.
+- Whether a workspace "has sessions" is decided from the client snapshots with DSH's visibility
+  rules; a session that is not in the snapshot yet is not counted.
+- The session list has no text filter and does not page: it scrolls, and a very long list is
+  scrolled with the keyboard. A workspace that loses its last listed session while the panel is
+  open falls back to the workspace list.
+- `⌘/Ctrl + Enter` and `Enter` in the panel are handled by the panel itself and never reach the
+  session input behind it, so they cannot send or queue anything.
+- "New session" calls `ctx.uiWorkspace.startSession`, which is DSH's own New Session; whether a
+  fresh session appears depends on the workspace having no reusable blank session.
 - The plugin uses DSH client services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`,
   `ctx.shortcuts`, `ctx.locale`, `ctx.slots`) and the `shell.overlay` slot. All of them are internal
   APIs. `engines.dsh` is pinned to `^0.3.0-rc.4`; if a DSH update changes these APIs, the plugin

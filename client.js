@@ -1,12 +1,13 @@
 /**
  * Client half of @konata9/dsh-mint.
  *
- * Opt/Alt + M opens a small Spotlight-style panel that filters Workspaces and
- * switches to the most recently updated session of the selected one. No
- * Harness Client package is imported as a module: React comes from the
- * browser module table and everything else goes through cordis services
- * (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`,
- * `ctx.slots`, `ctx.locale`).
+ * Opt/Alt + M opens a small Spotlight-style panel. The first level filters
+ * Workspaces; entering one that has sessions shows its session list, entering
+ * one without sessions starts a new session in it right away. No Harness
+ * Client package is imported as a module: React comes from the browser module
+ * table and everything else goes through cordis services (`ctx.workspaces`,
+ * `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.slots`,
+ * `ctx.locale`).
  */
 window.__ModuleLoader__.load({
   id: '@konata9/dsh-mint',
@@ -18,6 +19,7 @@ window.__ModuleLoader__.load({
     const overlayId = 'konata9-mint.palette'
     const paletteMarker = 'data-mint-palette'
     const BINDING = { code: 'KeyM', modifiers: ['alt'] }
+    const NEW_SESSION_BINDING = { code: 'Enter', modifiers: ['primary'] }
     const MOUSE_ENTER_SUPPRESS_MS = 200
 
     const dictionaries = {
@@ -30,6 +32,10 @@ window.__ModuleLoader__.load({
         failed: 'Workspaces could not be loaded',
         empty: 'No workspaces yet',
         noMatch: 'No matching workspace',
+        newSession: 'New session',
+        newSessionHint: '{keys} + Enter  New session',
+        backHint: 'Esc  Back',
+        running: 'Running',
       },
       zh: {
         command: '切换 Workspace',
@@ -40,6 +46,10 @@ window.__ModuleLoader__.load({
         failed: '无法加载 Workspace',
         empty: '还没有 Workspace',
         noMatch: '没有匹配的 Workspace',
+        newSession: '新建 Session',
+        newSessionHint: '{keys} + Enter 新建 Session',
+        backHint: 'Esc 返回',
+        running: '运行中',
       },
     }
 
@@ -137,37 +147,39 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Project the Workspace and Session snapshots into the panel's rows.
-     * `targetSessionId` is the most recently updated unarchived session, which
-     * is what Enter opens; a workspace without one falls back to DSH's own
-     * "open this workspace" navigation.
+     * The sessions one Workspace lists, with DSH's own visibility rules:
+     * archived sessions, subagent and side conversations and provisional blank
+     * sessions are not rows of a Workspace. Newest first; equal times keep the
+     * Workspace's saved member order.
      */
+    function visibleSessionsOf(item, byId, archived) {
+      const sessions = []
+      for (const sessionId of item.sessionIds || []) {
+        const session = byId[sessionId]
+        if (session === undefined || archived.has(sessionId)) continue
+        if (session.origin === 'subagent' || session.origin === 'side') continue
+        if (session.blank === true) continue
+        sessions.push(session)
+      }
+      sessions.sort((left, right) => right.updatedAt - left.updatedAt)
+      return sessions
+    }
+
+    /** Project the Workspace and Session snapshots into the panel's first-level rows. */
     function deriveRows(workspaceSnapshot, sessionSnapshot) {
       const items = (workspaceSnapshot && workspaceSnapshot.items) || []
       const archived = new Set((workspaceSnapshot && workspaceSnapshot.archivedSessionIds) || [])
       const byId = (sessionSnapshot && sessionSnapshot.byId) || {}
       const mainSessionId = mainSessionIdOf(sessionSnapshot)
       return items.map(item => {
-        let latestUpdatedAt = Number.NEGATIVE_INFINITY
-        let targetSessionId
-        let sessionCount = 0
-        for (const sessionId of item.sessionIds || []) {
-          const session = byId[sessionId]
-          if (session === undefined || archived.has(sessionId)) continue
-          sessionCount += 1
-          if (session.updatedAt > latestUpdatedAt) {
-            latestUpdatedAt = session.updatedAt
-            targetSessionId = sessionId
-          }
-        }
-        if (targetSessionId === undefined) latestUpdatedAt = Date.parse(item.createdAt) || 0
+        const visible = visibleSessionsOf(item, byId, archived)
+        const latest = visible[0]
         return {
           workspaceId: item.workspaceId,
           title: item.title,
           path: item.path,
-          sessionCount,
-          latestUpdatedAt,
-          targetSessionId,
+          sessionCount: visible.length,
+          latestUpdatedAt: latest === undefined ? Date.parse(item.createdAt) || 0 : latest.updatedAt,
           isCurrent: mainSessionId !== undefined && (item.sessionIds || []).includes(mainSessionId),
         }
       })
@@ -190,15 +202,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The panel's state machine: visibility, query, selection and switching.
-     * The React view only renders snapshots of it.
+     * The panel's state machine: visibility, level, query, selection and
+     * switching. The React view only renders snapshots of it.
      */
     function createPaletteController(ctx) {
       const listeners = new Set()
-      let state = { open: false, query: '', selected: 0, status: 'ready' }
+      let state = { open: false, view: 'workspaces', workspaceId: undefined, query: '', selected: 0, status: 'ready' }
       let rows = []
       let ranked = []
-      let snapshot = { open: false, query: '', selected: 0, entries: [], status: 'ready', total: 0 }
+      let sessionRows = []
+      let sessionHeader
+      let snapshot = {
+        open: false,
+        view: 'workspaces',
+        query: '',
+        selected: 0,
+        entries: [],
+        sessions: [],
+        workspace: undefined,
+        status: 'ready',
+        total: 0,
+      }
       let lastKeyboardNavAt = 0
       let switching = false
       let restoreFocusTo = null
@@ -209,22 +233,61 @@ window.__ModuleLoader__.load({
       const publish = () => {
         snapshot = {
           open: state.open,
+          view: state.view,
           query: state.query,
           selected: state.selected,
           entries: ranked,
+          sessions: sessionRows,
+          workspace: sessionHeader,
           status: state.status,
           total: rows.length,
         }
         for (const listener of [...listeners]) listener()
       }
 
-      const refresh = () => {
+      const readSources = () => {
         const workspaces = ctx.workspaces.list.getSnapshot()
         const sessions = ctx.sessions.list.getSnapshot()
+        return {
+          workspaces,
+          sessions,
+          byId: (sessions && sessions.byId) || {},
+          archived: new Set((workspaces && workspaces.archivedSessionIds) || []),
+          items: (workspaces && workspaces.items) || [],
+        }
+      }
+
+      const refresh = () => {
+        const { workspaces, sessions, byId, archived, items } = readSources()
         rows = deriveRows(workspaces, sessions)
         ranked = rankRows(rows, state.query)
-        state.status = readStatus(workspaces)
-        if (state.selected >= ranked.length) state.selected = Math.max(0, ranked.length - 1)
+        let next = { ...state, status: readStatus(workspaces) }
+        if (next.view === 'sessions') {
+          const item = items.find(entry => entry.workspaceId === next.workspaceId)
+          const visible = item === undefined ? [] : visibleSessionsOf(item, byId, archived)
+          if (item === undefined || visible.length === 0) {
+            // The Workspace vanished or lost every listed session: fall back to the first level.
+            const index = ranked.findIndex(entry => entry.row.workspaceId === next.workspaceId)
+            next = { ...next, view: 'workspaces', workspaceId: undefined, selected: index === -1 ? 0 : index }
+            sessionRows = []
+            sessionHeader = undefined
+          } else {
+            const mainSessionId = mainSessionIdOf(sessions)
+            sessionRows = visible.map(session => ({
+              sessionId: session.id,
+              title: session.displayTitle || session.title || session.id,
+              running: session.running === true,
+              isCurrent: session.id === mainSessionId,
+            }))
+            sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
+            if (next.selected >= sessionRows.length) next = { ...next, selected: Math.max(0, sessionRows.length - 1) }
+          }
+        } else {
+          sessionRows = []
+          sessionHeader = undefined
+          if (next.selected >= ranked.length) next = { ...next, selected: Math.max(0, ranked.length - 1) }
+        }
+        state = next
         publish()
       }
 
@@ -267,7 +330,14 @@ window.__ModuleLoader__.load({
 
       const open = () => {
         if (state.open) return
-        state = { open: true, query: '', selected: 0, status: state.status }
+        state = {
+          open: true,
+          view: 'workspaces',
+          workspaceId: undefined,
+          query: '',
+          selected: 0,
+          status: state.status,
+        }
         restoreFocusTo = typeof document === 'undefined' ? null : document.activeElement
         refresh()
         watch()
@@ -302,8 +372,10 @@ window.__ModuleLoader__.load({
         else open()
       }
 
+      const currentLength = () => (state.view === 'sessions' ? sessionRows.length : ranked.length)
+
       const setQuery = value => {
-        if (value === state.query) return
+        if (state.view !== 'workspaces' || value === state.query) return
         state = { ...state, query: value, selected: 0 }
         refresh()
       }
@@ -311,7 +383,7 @@ window.__ModuleLoader__.load({
       /** One keyboard step; the ends do not wrap around. */
       const move = delta => {
         const next = state.selected + delta
-        if (next < 0 || next >= ranked.length) return false
+        if (next < 0 || next >= currentLength()) return false
         state = { ...state, selected: next }
         lastKeyboardNavAt = Date.now()
         publish()
@@ -319,7 +391,7 @@ window.__ModuleLoader__.load({
       }
 
       const select = index => {
-        if (index < 0 || index >= ranked.length || index === state.selected) return
+        if (index < 0 || index >= currentLength() || index === state.selected) return
         state = { ...state, selected: index }
         publish()
       }
@@ -330,22 +402,71 @@ window.__ModuleLoader__.load({
         select(index)
       }
 
-      /** Switch to the selected workspace and close the panel. */
-      const activate = async () => {
-        if (!state.open || switching || state.status !== 'ready') return
-        const entry = ranked[state.selected]
-        if (entry === undefined) return
-        const row = entry.row
+      /** Close the panel and let DSH open a new session in one Workspace. */
+      const startSession = workspaceId => {
         switching = true
         close({ restoreFocus: false })
         try {
-          if (row.targetSessionId !== undefined) ctx.uiWorkspace.openSession(row.targetSessionId)
-          else await ctx.uiWorkspace.openWorkspace(row.workspaceId)
+          ctx.uiWorkspace.startSession(workspaceId)
         } catch (error) {
-          console.warn('[mint] workspace switch failed:', error)
+          console.warn('[mint] new session failed:', error)
         } finally {
           switching = false
         }
+      }
+
+      /**
+       * Enter or a click on the selected row: a Workspace without listed
+       * sessions starts a new one, otherwise the panel shows its sessions; in
+       * the session list it opens the selected session.
+       */
+      const activate = () => {
+        if (!state.open || switching || state.status !== 'ready') return
+        if (state.view === 'sessions') {
+          const row = sessionRows[state.selected]
+          if (row === undefined) return
+          switching = true
+          close({ restoreFocus: false })
+          try {
+            ctx.uiWorkspace.openSession(row.sessionId)
+          } catch (error) {
+            console.warn('[mint] session switch failed:', error)
+          } finally {
+            switching = false
+          }
+          return
+        }
+        const entry = ranked[state.selected]
+        if (entry === undefined) return
+        const { byId, archived, items } = readSources()
+        const item = items.find(candidate => candidate.workspaceId === entry.row.workspaceId)
+        const visible = item === undefined ? [] : visibleSessionsOf(item, byId, archived)
+        if (visible.length === 0) {
+          startSession(entry.row.workspaceId)
+          return
+        }
+        state = { ...state, view: 'sessions', workspaceId: entry.row.workspaceId, selected: 0 }
+        refresh()
+      }
+
+      /** The session list's New session action: DSH's own New Session in this Workspace. */
+      const newSession = () => {
+        if (!state.open || switching || state.view !== 'sessions' || state.status !== 'ready') return
+        if (state.workspaceId === undefined) return
+        startSession(state.workspaceId)
+      }
+
+      /** Leave the session list for the Workspace list, keeping the query and the Workspace. */
+      const back = () => {
+        if (!state.open || state.view !== 'sessions') return
+        const index = ranked.findIndex(entry => entry.row.workspaceId === state.workspaceId)
+        state = {
+          ...state,
+          view: 'workspaces',
+          workspaceId: undefined,
+          selected: index === -1 ? 0 : index,
+        }
+        refresh()
       }
 
       return {
@@ -364,6 +485,8 @@ window.__ModuleLoader__.load({
         select,
         hover,
         activate,
+        newSession,
+        back,
       }
     }
 
@@ -380,6 +503,7 @@ window.__ModuleLoader__.load({
         boxSizing: 'border-box',
         pointerEvents: 'auto',
         overflow: 'hidden',
+        outline: 'none',
         background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: 'var(--dsw-radius-panel)',
@@ -393,6 +517,37 @@ window.__ModuleLoader__.load({
         gap: '8px',
         padding: '10px 12px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
+      },
+      headerRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px' },
+      headerTitle: {
+        fontSize: 'var(--dsw-font-s-14-font-size, 14px)',
+        lineHeight: '20px',
+        fontWeight: 500,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+      hintRow: {
+        padding: '0 12px 8px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        fontSize: '12px',
+        lineHeight: '16px',
+        color: 'var(--dsw-alias-label-tertiary)',
+      },
+      button: {
+        flex: '0 0 auto',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px',
+        padding: '4px 10px',
+        border: '1px solid var(--dsw-alias-button-ghost-active-border)',
+        borderRadius: 'var(--dsw-radius-sm)',
+        background: 'var(--dsw-alias-button-ghost-active-fill)',
+        color: 'var(--dsw-alias-label-primary)',
+        fontFamily: 'inherit',
+        fontSize: 'var(--dsw-font-xs-13-font-size, 12px)',
+        lineHeight: '16px',
+        cursor: 'pointer',
       },
       icon: { width: 16, height: 16, flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary)' },
       input: {
@@ -436,6 +591,15 @@ window.__ModuleLoader__.load({
         textOverflow: 'ellipsis',
       },
       hit: { color: 'var(--dsw-alias-brand-primary)' },
+      dot: {
+        display: 'inline-block',
+        width: 6,
+        height: 6,
+        marginRight: 6,
+        borderRadius: '50%',
+        background: 'var(--dsw-alias-brand-primary)',
+        verticalAlign: 'middle',
+      },
       badge: {
         flex: '0 0 auto',
         padding: '1px 6px',
@@ -487,6 +651,27 @@ window.__ModuleLoader__.load({
       return nodes
     }
 
+    /** The session list's action; it never takes keyboard focus away from the card. */
+    function NewSessionButton({ label, onClick }) {
+      const [hovered, setHovered] = React.useState(false)
+      return React.createElement(
+        'button',
+        {
+          type: 'button',
+          tabIndex: -1,
+          style: hovered
+            ? { ...styles.button, background: 'var(--dsw-alias-button-ghost-active-hover)' }
+            : styles.button,
+          onMouseEnter: () => setHovered(true),
+          onMouseLeave: () => setHovered(false),
+          onMouseDown: event => event.preventDefault(),
+          onClick,
+        },
+        '+ ',
+        label,
+      )
+    }
+
     /** Subscribe one component to the controller's snapshots. */
     function useController(controller) {
       const [snapshot, setSnapshot] = React.useState(() => controller.getSnapshot())
@@ -494,15 +679,17 @@ window.__ModuleLoader__.load({
       return snapshot
     }
 
-    function MintPalette({ controller, translate }) {
+    function MintPalette({ controller, translate, newSessionKeys }) {
       const snapshot = useController(controller)
+      const cardRef = React.useRef(null)
       const inputRef = React.useRef(null)
       const itemRefs = React.useRef([])
 
       React.useEffect(() => {
         if (!snapshot.open) return undefined
+        itemRefs.current = []
         const focus = () => {
-          const node = inputRef.current
+          const node = snapshot.view === 'sessions' ? cardRef.current : inputRef.current
           if (node && typeof node.focus === 'function') node.focus()
         }
         if (typeof requestAnimationFrame === 'function') {
@@ -511,18 +698,21 @@ window.__ModuleLoader__.load({
         }
         const handle = setTimeout(focus, 0)
         return () => clearTimeout(handle)
-      }, [snapshot.open])
+      }, [snapshot.open, snapshot.view])
 
       React.useEffect(() => {
         if (!snapshot.open) return
         const node = itemRefs.current[snapshot.selected]
         if (node && typeof node.scrollIntoView === 'function')
           node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }, [snapshot.open, snapshot.selected, snapshot.query])
+      }, [snapshot.open, snapshot.view, snapshot.selected, snapshot.query])
 
       if (!snapshot.open) return null
 
       const onKeyDown = event => {
+        const target = event.target
+        // The New session button handles its own activation.
+        if (target && typeof target.closest === 'function' && target.closest('button') !== null) return
         const key = event.key
         if (key === 'ArrowDown') {
           event.preventDefault()
@@ -532,18 +722,70 @@ window.__ModuleLoader__.load({
           controller.move(-1)
         } else if (key === 'Enter') {
           event.preventDefault()
-          void controller.activate()
+          if (event.repeat) {
+            event.stopPropagation()
+            return
+          }
+          if (snapshot.view === 'sessions' && (event.metaKey || event.ctrlKey)) controller.newSession()
+          else controller.activate()
         } else if (key === 'Escape') {
           event.preventDefault()
-          controller.close()
+          if (snapshot.view === 'sessions') controller.back()
+          else controller.close()
         } else {
           return
         }
         event.stopPropagation()
       }
 
-      const message =
-        snapshot.status === 'loading'
+      const inSessions = snapshot.view === 'sessions' && snapshot.workspace !== undefined
+
+      const head = inSessions
+        ? React.createElement(
+            'div',
+            null,
+            React.createElement(
+              'div',
+              { style: styles.headerRow },
+              React.createElement(
+                'div',
+                { style: styles.text },
+                React.createElement('div', { style: styles.headerTitle }, snapshot.workspace.title),
+                React.createElement('div', { style: styles.path }, snapshot.workspace.path),
+              ),
+              React.createElement(NewSessionButton, {
+                label: translate('newSession'),
+                onClick: () => controller.newSession(),
+              }),
+            ),
+            React.createElement(
+              'div',
+              { style: styles.hintRow },
+              translate('newSessionHint', { keys: newSessionKeys }),
+              ' · ',
+              translate('backHint'),
+            ),
+          )
+        : React.createElement(
+            'div',
+            { style: styles.inputRow },
+            React.createElement(SearchIcon),
+            React.createElement('input', {
+              ref: inputRef,
+              value: snapshot.query,
+              placeholder: translate('placeholder'),
+              'aria-label': translate('ariaLabel'),
+              autoComplete: 'off',
+              spellCheck: false,
+              style: styles.input,
+              onChange: event => controller.setQuery(event.target.value),
+            }),
+            React.createElement('span', { style: styles.hint }, '↵'),
+          )
+
+      const message = inSessions
+        ? null
+        : snapshot.status === 'loading'
           ? translate('loading')
           : snapshot.status === 'error'
             ? translate('failed')
@@ -552,39 +794,74 @@ window.__ModuleLoader__.load({
               : null
 
       const body =
-        message === null
-          ? snapshot.entries.map((entry, index) =>
-              React.createElement(
-                'div',
-                {
-                  key: entry.row.workspaceId,
-                  role: 'option',
-                  'aria-selected': index === snapshot.selected,
-                  style: styles.row(index === snapshot.selected),
-                  onMouseEnter: () => controller.hover(index),
-                  onClick: () => {
-                    controller.select(index)
-                    void controller.activate()
-                  },
-                  ref: node => {
-                    itemRefs.current[index] = node
-                  },
-                },
+        message !== null
+          ? React.createElement('div', { style: styles.message }, message)
+          : inSessions
+            ? snapshot.sessions.map((row, index) =>
                 React.createElement(
                   'div',
-                  { style: styles.text },
+                  {
+                    key: row.sessionId,
+                    role: 'option',
+                    'aria-selected': index === snapshot.selected,
+                    style: styles.row(index === snapshot.selected),
+                    onMouseEnter: () => controller.hover(index),
+                    onClick: () => {
+                      controller.select(index)
+                      controller.activate()
+                    },
+                    ref: node => {
+                      itemRefs.current[index] = node
+                    },
+                  },
                   React.createElement(
                     'div',
-                    { style: styles.title },
-                    highlighted(entry.row.title, entry.title, 'title'),
+                    { style: styles.text },
+                    React.createElement(
+                      'div',
+                      { style: styles.title },
+                      row.running
+                        ? React.createElement('span', { style: styles.dot, title: translate('running') })
+                        : null,
+                      row.title,
+                    ),
                   ),
-                  React.createElement('div', { style: styles.path }, highlighted(entry.row.path, entry.path, 'path')),
+                  row.isCurrent ? React.createElement('span', { style: styles.badge }, translate('current')) : null,
                 ),
-                entry.row.isCurrent ? React.createElement('span', { style: styles.badge }, translate('current')) : null,
-                React.createElement('span', { style: styles.count }, String(entry.row.sessionCount)),
-              ),
-            )
-          : React.createElement('div', { style: styles.message }, message)
+              )
+            : snapshot.entries.map((entry, index) =>
+                React.createElement(
+                  'div',
+                  {
+                    key: entry.row.workspaceId,
+                    role: 'option',
+                    'aria-selected': index === snapshot.selected,
+                    style: styles.row(index === snapshot.selected),
+                    onMouseEnter: () => controller.hover(index),
+                    onClick: () => {
+                      controller.select(index)
+                      controller.activate()
+                    },
+                    ref: node => {
+                      itemRefs.current[index] = node
+                    },
+                  },
+                  React.createElement(
+                    'div',
+                    { style: styles.text },
+                    React.createElement(
+                      'div',
+                      { style: styles.title },
+                      highlighted(entry.row.title, entry.title, 'title'),
+                    ),
+                    React.createElement('div', { style: styles.path }, highlighted(entry.row.path, entry.path, 'path')),
+                  ),
+                  entry.row.isCurrent
+                    ? React.createElement('span', { style: styles.badge }, translate('current'))
+                    : null,
+                  React.createElement('span', { style: styles.count }, String(entry.row.sessionCount)),
+                ),
+              )
 
       return React.createElement(
         'div',
@@ -592,25 +869,12 @@ window.__ModuleLoader__.load({
           [paletteMarker]: '',
           role: 'dialog',
           'aria-label': translate('ariaLabel'),
+          tabIndex: -1,
+          ref: cardRef,
           style: styles.card,
           onKeyDown,
         },
-        React.createElement(
-          'div',
-          { style: styles.inputRow },
-          React.createElement(SearchIcon),
-          React.createElement('input', {
-            ref: inputRef,
-            value: snapshot.query,
-            placeholder: translate('placeholder'),
-            'aria-label': translate('ariaLabel'),
-            autoComplete: 'off',
-            spellCheck: false,
-            style: styles.input,
-            onChange: event => controller.setQuery(event.target.value),
-          }),
-          React.createElement('span', { style: styles.hint }, '↵'),
-        ),
+        head,
         React.createElement('div', { role: 'listbox', style: styles.list }, body),
       )
     }
@@ -627,11 +891,23 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** The device's own keycap for the New session modifier, such as ⌘ or Ctrl. */
+    function readNewSessionKeys(ctx) {
+      try {
+        const described = ctx.shortcuts.describeBinding(NEW_SESSION_BINDING)
+        if (Array.isArray(described.keys) && typeof described.keys[0] === 'string') return described.keys[0]
+      } catch (error) {
+        console.warn('[mint] keycap lookup failed:', error)
+      }
+      return 'Cmd/Ctrl'
+    }
+
     return {
       inject: ['locale', 'shortcuts', 'slots', 'sessions', 'workspaces', 'uiWorkspace'],
       apply(ctx) {
         const t = ctx.locale.bind(namespace)
         const controller = createPaletteController(ctx)
+        const newSessionKeys = readNewSessionKeys(ctx)
 
         ctx.effect(() => ctx.locale.register(namespace, dictionaries), 'mint: dictionaries')
 
@@ -673,7 +949,7 @@ window.__ModuleLoader__.load({
                   name: 'shell.overlay',
                   id: overlayId,
                   order: 150,
-                  inject: () => ({ controller, translate: t }),
+                  inject: () => ({ controller, translate: t, newSessionKeys }),
                 },
                 MintPalette,
               ),

@@ -1,7 +1,7 @@
 # @konata9/dsh-mint
 
 按 **Opt/Alt + M** 打开一个精简的 Spotlight 风格面板，在 DeepSeek Harness 的 **Workspace** 之间切换。
-输入即可过滤，方向键移动，回车跳转。
+输入即可过滤，方向键移动，回车进入 Workspace 并挑选会话。
 
 [English](README.md) · MIT · DSH `0.3.x`
 
@@ -12,12 +12,21 @@
 - **输入即过滤。** 按 Workspace 的标题与路径匹配（不区分大小写），以空白分隔的每个 token 都必须作为子串命中，
   分散的字母不会匹配。标题前缀 > 标题子串 > 路径子串，命中的字符会在行内高亮。
 - **最近优先。** 查询为空时按各 Workspace 最近更新的会话排序；没有会话的 Workspace 退回到它的创建时间。
-- **回车打开最近会话**：所选 Workspace 中未归档、`updatedAt` 最新的会话——也就是“标签页切换”会落到的那一个。
-  没有可用会话时退回 DSH 自身的“打开该 Workspace”导航（会打开它的空白会话）。
+- **回车或点击进入该 Workspace。**
+  - **没有 Session** 的 Workspace：直接进入并打开一个**新 Session**——即 DSH 自己的“新会话”。
+  - **有 Session** 的 Workspace：切换为 **Session 列表**，每个会话一行、最近的在前；顶部带
+    **「新建 Session」按钮** 和 `⌘/Ctrl + Enter` 提示。`Enter` 或点击打开所选会话；`⌘/Ctrl + Enter`
+    （或点按钮）在该 Workspace 新建会话；`Esc` 返回 Workspace 列表，查询词与选中项保留。
+- **“新建 Session”即 DSH 的“新会话”**：优先复用该 Workspace 可复用的空白会话（保留未发送草稿），
+  没有时才新建。
+- **按 DSH 的可见性规则**：Workspace 下列出的是 DSH 自己会显示在那里的会话——未归档、不是 `subagent`
+  或 `side` 会话、也不是临时的空白会话；Workspace 行右侧的数字就是同一口径的数量。会话全部归档、
+  只有空白或 side 会话的 Workspace 视为“没有 Session”。
 - **键盘优先。** `↑` / `↓` 移动选中项（不循环），回车切换，Esc 关闭。键盘移动后 200ms 内，鼠标划过列表不会抢走选中项。
 - **没有遮罩层。** 面板只是窗口上方的一张卡片，窗口其余部分保持可见可用；点击卡片外部即可关闭。
 
-面板会显示 Workspace 标题、路径、当前会话所属 Workspace 的 **当前** 徽标，以及未归档会话数量。
+面板会显示 Workspace 标题、路径、当前会话所属 Workspace 的 **当前** 徽标，以及列出的会话数量。
+会话行显示会话标题、运行中会话前的品牌色小圆点，以及当前会话的 **当前** 徽标。
 
 ## 快捷键
 
@@ -52,10 +61,12 @@ dsh plugin --profile desktop add /path/to/dsh-mint
 
 ## 限制
 
-- DSH 没有“切换到某 Workspace 上次会话”的动作。插件从客户端快照里挑未归档且 `updatedAt` 最新的会话；
-  尚未出现在快照中的会话视为不可用。
-- 会话全部归档的 Workspace 会通过 DSH 自身导航打开它的空白会话。
-- 面板不分页：列表滚动，很长的 Workspace 列表用键盘滚动。
+- “该 Workspace 有没有 Session”由客户端快照按 DSH 的可见性规则判定；尚未出现在快照中的会话不计入。
+- Session 列表没有文本过滤、不分页：列表滚动，很长的列表用键盘滚动。面板打开期间某 Workspace
+  失去最后一个列出的会话时，会退回 Workspace 列表。
+- 面板内的 `⌘/Ctrl + Enter` 与 `Enter` 由面板自己处理，不会传到后面的会话输入框，因此不会发送或排队任何内容。
+- “新建 Session”调用 `ctx.uiWorkspace.startSession`，即 DSH 自己的“新会话”；是否出现全新会话取决于该
+  Workspace 有没有可复用的空白会话。
 - 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、
   `ctx.slots`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.3.0-rc.4`；
   DSH 更新若改动这些 API，插件需要同步调整。

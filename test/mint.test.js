@@ -70,6 +70,7 @@ const at = iso => Date.parse(iso)
 const session = (id, updatedAt, extra = {}) => ({
   id,
   updatedAt,
+  displayTitle: `Session ${id}`,
   running: false,
   blank: false,
   retainedBy: {},
@@ -110,10 +111,10 @@ function createHarness(options = {}) {
           commands.splice(commands.indexOf(command), 1)
         }
       },
-      describeBinding: () =>
+      describeBinding: binding =>
         options.describe ?? {
-          binding: { code: 'KeyM', modifiers: ['alt'] },
-          keys: ['⌥', 'M'],
+          binding,
+          keys: binding.modifiers.includes('alt') ? ['⌥', 'M'] : ['⌘', 'Enter'],
           issue: null,
           conflicts: [],
         },
@@ -150,9 +151,9 @@ function createHarness(options = {}) {
       openSession: id => {
         opened.push({ kind: 'session', id })
       },
-      openWorkspace: async id => {
-        if (options.openWorkspaceFails === true) throw new Error('workspace create refused')
-        opened.push({ kind: 'workspace', id })
+      startSession: id => {
+        if (options.startSessionFails === true) throw new Error('workspace create refused')
+        opened.push({ kind: 'new-session', id })
       },
     },
     effect(callback) {
@@ -163,16 +164,27 @@ function createHarness(options = {}) {
     },
   }
   plugin.apply(ctx)
-  const controller = registrations[0].options.inject().controller
-  return { ctx, controller, workspaces, sessions, listeners, opened, commands, registrations }
+  const injected = registrations[0].options.inject()
+  return {
+    ctx,
+    controller: injected.controller,
+    newSessionKeys: injected.newSessionKeys,
+    workspaces,
+    sessions,
+    listeners,
+    opened,
+    commands,
+    registrations,
+  }
 }
 
 const ids = controller => controller.getSnapshot().entries.map(entry => entry.row.workspaceId)
+const sessionIds = controller => controller.getSnapshot().sessions.map(row => row.sessionId)
 
 test('registers one Desktop-only Alt+M command that toggles the panel', () => {
   const { commands, controller, registrations } = createHarness({
     items: [workspace('w1', 'mint', '/repo/mint', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
   })
 
   assert.equal(commands.length, 1)
@@ -269,13 +281,16 @@ test('matches substrings only and requires every token', () => {
   assert.equal(controller.getSnapshot().total, 4)
 })
 
-test('marks the workspace of the session on screen and counts unarchived sessions', () => {
+test('counts only the sessions DSH lists for a workspace', () => {
   const { controller } = createHarness({
-    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3', 'missing'])],
+    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3', 's4', 's5', 's6', 'missing'])],
     sessions: {
       s1: session('s1', at('2026-02-01T00:00:00.000Z')),
       s2: session('s2', at('2026-02-02T00:00:00.000Z'), { retainedBy: { mainView: 1 } }),
       s3: session('s3', at('2026-02-03T00:00:00.000Z')),
+      s4: session('s4', at('2026-02-04T00:00:00.000Z'), { blank: true }),
+      s5: session('s5', at('2026-02-05T00:00:00.000Z'), { origin: 'subagent' }),
+      s6: session('s6', at('2026-02-06T00:00:00.000Z'), { origin: 'side' }),
     },
     archived: ['s3'],
   })
@@ -284,35 +299,22 @@ test('marks the workspace of the session on screen and counts unarchived session
   const [entry] = controller.getSnapshot().entries
   assert.equal(entry.row.isCurrent, true)
   assert.equal(entry.row.sessionCount, 2)
-  assert.equal(entry.row.targetSessionId, 's2')
+  assert.equal(entry.row.latestUpdatedAt, at('2026-02-02T00:00:00.000Z'))
 })
 
-test('targets the most recently updated unarchived session, first one on a tie', () => {
-  const { controller } = createHarness({
-    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3']), workspace('w2', 'two', '/two', ['s4'])],
-    sessions: {
-      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
-      s2: session('s2', at('2026-02-01T00:00:00.000Z')),
-      s3: session('s3', at('2026-03-01T00:00:00.000Z')),
-      s4: session('s4', at('2026-02-01T00:00:00.000Z')),
-    },
-    archived: ['s3', 's4'],
-  })
-
-  controller.open()
-  const [first, second] = controller.getSnapshot().entries
-  assert.equal(first.row.workspaceId, 'w1')
-  // s1 and s2 tie on recency, so the earlier member of the workspace wins.
-  assert.equal(first.row.targetSessionId, 's1')
-  assert.equal(first.row.sessionCount, 2)
-  assert.equal(second.row.targetSessionId, undefined)
-  assert.equal(second.row.sessionCount, 0)
-})
-
-test('Enter opens the target session, closes the panel and keeps DSH in charge of focus', async () => {
+test('a workspace without listed sessions starts a new session and closes', async () => {
   const { controller, opened } = createHarness({
-    items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+    items: [
+      workspace('wEmpty', 'empty', '/empty', []),
+      workspace('wHidden', 'hidden', '/hidden', ['s1', 's2', 's3', 's4', 'missing']),
+    ],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { blank: true }),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z'), { origin: 'subagent' }),
+      s3: session('s3', at('2026-02-03T00:00:00.000Z'), { origin: 'side' }),
+      s4: session('s4', at('2026-02-04T00:00:00.000Z')),
+    },
+    archived: ['s4'],
   })
   const focused = {
     isConnected: true,
@@ -324,7 +326,85 @@ test('Enter opens the target session, closes the panel and keeps DSH in charge o
   globalThis.document.activeElement = focused
 
   controller.open()
-  await controller.activate()
+  controller.select(0)
+  controller.activate()
+  await flush()
+
+  assert.deepEqual(opened, [{ kind: 'new-session', id: 'wEmpty' }])
+  assert.equal(controller.getSnapshot().open, false)
+  assert.equal(focused.count, 0)
+
+  controller.open()
+  controller.select(1)
+  controller.activate()
+  assert.deepEqual(opened, [
+    { kind: 'new-session', id: 'wEmpty' },
+    { kind: 'new-session', id: 'wHidden' },
+  ])
+})
+
+test('a refused new session is reported without reopening the panel', async () => {
+  const { controller, opened } = createHarness({
+    items: [workspace('w1', 'one', '/one', [])],
+    startSessionFails: true,
+  })
+
+  controller.open()
+  controller.activate()
+  await flush()
+
+  assert.deepEqual(opened, [])
+  assert.equal(controller.getSnapshot().open, false)
+})
+
+test('a workspace with sessions opens its session list without navigating', () => {
+  const { controller, opened } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-03T00:00:00.000Z'), { retainedBy: { mainView: 1 }, running: true }),
+      s3: session('s3', at('2026-02-02T00:00:00.000Z'), { displayTitle: '' }),
+    },
+  })
+
+  controller.open()
+  controller.activate()
+
+  const snapshot = controller.getSnapshot()
+  assert.deepEqual(opened, [])
+  assert.equal(snapshot.open, true)
+  assert.equal(snapshot.view, 'sessions')
+  assert.deepEqual(snapshot.workspace, { workspaceId: 'w1', title: 'one', path: '/one' })
+  // Newest first; a session without a display title falls back to its stored title.
+  assert.deepEqual(sessionIds(controller), ['s2', 's3', 's1'])
+  assert.equal(snapshot.sessions[0].isCurrent, true)
+  assert.equal(snapshot.sessions[0].running, true)
+  assert.equal(snapshot.sessions[0].title, 'Session s2')
+  assert.equal(snapshot.selected, 0)
+})
+
+test('the session list opens the selected session and closes', async () => {
+  const { controller, opened } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z')),
+    },
+  })
+  const focused = {
+    isConnected: true,
+    count: 0,
+    focus() {
+      this.count += 1
+    },
+  }
+  globalThis.document.activeElement = focused
+
+  controller.open()
+  controller.activate()
+  // s2 is the newest, so it is first; one step down selects the older s1.
+  controller.move(1)
+  controller.activate()
   await flush()
 
   assert.deepEqual(opened, [{ kind: 'session', id: 's1' }])
@@ -332,51 +412,69 @@ test('Enter opens the target session, closes the panel and keeps DSH in charge o
   assert.equal(focused.count, 0)
 })
 
-test('a workspace without a usable session falls back to opening the workspace', async () => {
-  const { controller, opened } = createHarness({
-    items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
-    archived: ['s1'],
+test('the session list starts a new session in its workspace', () => {
+  const { controller, opened, newSessionKeys } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1']), workspace('w2', 'two', '/two', ['s2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z')),
+    },
   })
 
-  controller.open()
-  await controller.activate()
-
-  assert.deepEqual(opened, [{ kind: 'workspace', id: 'w1' }])
-})
-
-test('a refused workspace open is reported without reopening the panel', async () => {
-  const { controller, opened } = createHarness({
-    items: [workspace('w1', 'one', '/one', [])],
-    openWorkspaceFails: true,
-  })
+  assert.equal(newSessionKeys, '⌘')
 
   controller.open()
-  await controller.activate()
-
+  // The action belongs to the session list only.
+  controller.newSession()
   assert.deepEqual(opened, [])
+
+  controller.activate()
+  controller.newSession()
+
+  // w2 has the newest session, so it is the first row.
+  assert.deepEqual(opened, [{ kind: 'new-session', id: 'w2' }])
   assert.equal(controller.getSnapshot().open, false)
 })
 
-test('a second Enter while switching is ignored', async () => {
-  const { controller, opened } = createHarness({
-    items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+test('going back keeps the query and selects the workspace that was entered', () => {
+  const { controller } = createHarness({
+    items: [
+      workspace('w1', 'alpha', '/one', ['s1']),
+      workspace('w2', 'beta', '/two', ['s2']),
+      workspace('w3', 'alpha two', '/three', ['s3']),
+    ],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z')),
+      s3: session('s3', at('2026-02-03T00:00:00.000Z')),
+    },
   })
 
   controller.open()
-  const first = controller.activate()
-  const second = controller.activate()
-  await Promise.all([first, second])
+  controller.setQuery('alpha')
+  controller.move(1)
+  controller.activate()
+  assert.equal(controller.getSnapshot().view, 'sessions')
 
-  assert.deepEqual(opened, [{ kind: 'session', id: 's1' }])
+  controller.back()
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'workspaces')
+  assert.equal(snapshot.query, 'alpha')
+  assert.deepEqual(ids(controller), ['w3', 'w1'])
+  // The query matched w1 (moved onto) and w3; going back selects the one that was entered.
+  assert.equal(snapshot.selected, 1)
+  assert.deepEqual(snapshot.sessions, [])
+
+  // The workspace level still closes on its own Escape.
+  controller.close()
+  assert.equal(controller.getSnapshot().open, false)
 })
 
-test('arrow keys do not wrap around and a new query resets the selection', () => {
+test('arrow keys do not wrap around in either level and a query resets the selection', () => {
   const { controller } = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1']), workspace('w2', 'two', '/two', ['s2'])],
     sessions: {
-      s1: session('s1', at('2026-02-02T00:00:00.000Z')),
+      s1: session('s1', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'first' }),
       s2: session('s2', at('2026-02-01T00:00:00.000Z')),
     },
   })
@@ -384,7 +482,6 @@ test('arrow keys do not wrap around and a new query resets the selection', () =>
   controller.open()
   assert.equal(controller.getSnapshot().selected, 0)
   assert.equal(controller.move(-1), false)
-  assert.equal(controller.getSnapshot().selected, 0)
   assert.equal(controller.move(1), true)
   assert.equal(controller.getSnapshot().selected, 1)
   assert.equal(controller.move(1), false)
@@ -393,6 +490,14 @@ test('arrow keys do not wrap around and a new query resets the selection', () =>
   controller.setQuery('one')
   assert.equal(controller.getSnapshot().selected, 0)
   assert.deepEqual(ids(controller), ['w1'])
+
+  controller.activate()
+  assert.equal(controller.getSnapshot().view, 'sessions')
+  assert.equal(controller.move(-1), false)
+  assert.equal(controller.getSnapshot().selected, 0)
+  // The query belongs to the workspace level.
+  controller.setQuery('two')
+  assert.equal(controller.getSnapshot().query, 'one')
 })
 
 test('pointer selection is ignored right after a keyboard step', async () => {
@@ -420,7 +525,7 @@ test('pointer selection is ignored right after a keyboard step', async () => {
 test('closing restores the focus the panel took, and a click outside closes it', async () => {
   const { controller } = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
   })
   const focused = {
     isConnected: true,
@@ -464,25 +569,213 @@ test('the panel follows list changes while open and stops watching when closed',
   assert.equal(listeners.sessions.size, 0)
 })
 
-test('a pending or failed workspace list disables switching', async () => {
+test('the session list falls back to workspaces when its sessions disappear', () => {
+  const { controller, workspaces, listeners } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2']), workspace('w2', 'two', '/two', ['s3'])],
+    sessions: {
+      s1: session('s1', at('2026-02-02T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-01T00:00:00.000Z')),
+      s3: session('s3', at('2026-02-03T00:00:00.000Z')),
+    },
+  })
+
+  controller.open()
+  // w2 is first by recency; move onto w1 before entering it.
+  controller.move(1)
+  controller.activate()
+  assert.equal(controller.getSnapshot().view, 'sessions')
+  assert.equal(controller.getSnapshot().workspace.workspaceId, 'w1')
+
+  // Every listed session is archived: the first level takes over again.
+  workspaces.archivedSessionIds = ['s1', 's2']
+  for (const listener of listeners.workspaces) listener()
+  assert.equal(controller.getSnapshot().view, 'workspaces')
+  // The Workspace that was entered is selected again in the list.
+  assert.equal(controller.getSnapshot().selected, 1)
+  assert.equal(controller.getSnapshot().workspace, undefined)
+})
+
+test('the session list falls back to workspaces when its workspace is removed', () => {
+  const { controller, workspaces, listeners } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1']), workspace('w2', 'two', '/two', ['s2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z')),
+    },
+  })
+
+  controller.open()
+  controller.move(1)
+  controller.activate()
+  assert.equal(controller.getSnapshot().workspace.workspaceId, 'w1')
+
+  workspaces.items = workspaces.items.filter(item => item.workspaceId !== 'w1')
+  for (const listener of listeners.workspaces) listener()
+  assert.equal(controller.getSnapshot().view, 'workspaces')
+  assert.deepEqual(ids(controller), ['w2'])
+  assert.equal(controller.getSnapshot().selected, 0)
+})
+
+test('a pending or failed workspace list disables switching', () => {
   const loading = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
     phase: 'pending',
   })
   loading.controller.open()
   assert.equal(loading.controller.getSnapshot().status, 'loading')
-  await loading.controller.activate()
+  loading.controller.activate()
   assert.deepEqual(loading.opened, [])
   assert.equal(loading.controller.getSnapshot().open, true)
 
   const failed = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1'])],
-    sessions: { s1: session('s1', 10) },
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
     state: 'error',
   })
   failed.controller.open()
   assert.equal(failed.controller.getSnapshot().status, 'error')
-  await failed.controller.activate()
+  failed.controller.activate()
   assert.deepEqual(failed.opened, [])
+  assert.equal(failed.controller.getSnapshot().open, true)
+})
+
+/** Expand a plain React element tree built by the fake createElement. */
+function renderTree(node) {
+  if (node === null || node === undefined || node === false) return null
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(renderTree).filter(part => part !== null)
+  if (typeof node.type === 'function') return renderTree(node.type(node.props ?? {}))
+  return {
+    type: node.type,
+    props: node.props ?? {},
+    children: (node.children ?? []).map(renderTree).filter(part => part !== null),
+  }
+}
+
+/** Every element of one type anywhere in the rendered tree. */
+function findAll(node, type) {
+  if (node === null || typeof node !== 'object') return []
+  const found = node.type === type ? [node] : []
+  if (Array.isArray(node)) return node.flatMap(child => findAll(child, type))
+  return found.concat((node.children ?? []).flatMap(child => findAll(child, type)))
+}
+
+/** The visible text of a rendered subtree. */
+function textOf(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  return (node.children ?? []).map(textOf).join('')
+}
+
+/** Render the registered component from the controller's current snapshot. */
+function renderPalette(harness) {
+  const injected = harness.registrations[0].options.inject()
+  return renderTree(harness.registrations[0].component(injected))
+}
+
+test('renders the workspace view with the filter input and no new session button', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
+  })
+  harness.controller.open()
+  const tree = renderPalette(harness)
+  const inputs = findAll(tree, 'input')
+  assert.equal(inputs.length, 1)
+  assert.equal(inputs[0].props.value, '')
+  assert.equal(inputs[0].props.placeholder, 'placeholder')
+  assert.equal(findAll(tree, 'button').length, 0)
+  assert.equal(textOf(tree).includes('one'), true)
+})
+
+test('renders the session list with a New session button and the Cmd/Ctrl + Enter hint', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'Older talk' }),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'Newer talk', running: true }),
+    },
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  const tree = renderPalette(harness)
+
+  assert.equal(findAll(tree, 'input').length, 0)
+  const buttons = findAll(tree, 'button')
+  assert.equal(buttons.length, 1)
+  assert.equal(textOf(buttons[0]), '+ newSession')
+  assert.equal(buttons[0].props.tabIndex, -1)
+  const text = textOf(tree)
+  assert.equal(text.includes('newSessionHint:{"keys":"⌘"}'), true)
+  assert.equal(text.includes('backHint'), true)
+  assert.equal(text.includes('Newer talk'), true)
+  assert.equal(text.includes('Older talk'), true)
+  // Newest first: the running, current session heads the list.
+  assert.equal(text.indexOf('Newer talk') < text.indexOf('Older talk'), true)
+})
+
+test('Cmd/Ctrl + Enter in the session view starts a new session and Esc goes back', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  let prevented = 0
+  let stopped = 0
+  const event = extra => ({
+    key: 'Enter',
+    metaKey: false,
+    ctrlKey: false,
+    repeat: false,
+    target: null,
+    preventDefault() {
+      prevented += 1
+    },
+    stopPropagation() {
+      stopped += 1
+    },
+    ...extra,
+  })
+
+  const tree = renderPalette(harness)
+  const card = findAll(tree, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  assert.notEqual(card, undefined)
+  card.props.onKeyDown(event({ key: 'Escape' }))
+  assert.equal(harness.controller.getSnapshot().view, 'workspaces')
+  assert.equal(prevented, 1)
+  assert.equal(stopped, 1)
+
+  // Back in the workspace view, Escape closes the panel.
+  harness.controller.activate()
+  const reopened = renderPalette(harness)
+  const card2 = findAll(reopened, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  card2.props.onKeyDown(event({ key: 'Escape' }))
+  assert.equal(harness.controller.getSnapshot().open, true)
+  card2.props.onKeyDown(event({ key: 'Escape' }))
+  // The previous call left the session view; the card is now stale, render fresh.
+  assert.equal(harness.controller.getSnapshot().view, 'workspaces')
+  const current = renderPalette(harness)
+  const card3 = findAll(current, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  card3.props.onKeyDown(event({ key: 'Escape' }))
+  assert.equal(harness.controller.getSnapshot().open, false)
+
+  harness.controller.open()
+  harness.controller.activate()
+  const sessions = renderPalette(harness)
+  const card4 = findAll(sessions, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  card4.props.onKeyDown(event({ key: 'Enter', metaKey: true }))
+  assert.deepEqual(harness.opened, [{ kind: 'new-session', id: 'w1' }])
+  assert.equal(harness.controller.getSnapshot().open, false)
+
+  // A held Enter must not activate twice; the repeat is consumed without effect.
+  harness.controller.open()
+  harness.controller.activate()
+  const sessionsAgain = renderPalette(harness)
+  const card5 = findAll(sessionsAgain, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  card5.props.onKeyDown(event({ key: 'Enter', repeat: true }))
+  assert.equal(harness.controller.getSnapshot().view, 'sessions')
+  assert.equal(harness.opened.length, 1)
 })
