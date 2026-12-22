@@ -17,6 +17,10 @@ panel in DSH's floating overlay layer.
   characters are highlighted in the row.
 - **Recency first.** With an empty query the workspaces are listed by their most recently updated
   session. A workspace without sessions falls back to its creation date.
+- **Nine rows per page.** Both lists show at most nine rows and put pagination at the bottom, for
+  example `1 / 3 (Total 24)` (Chinese: `1 / 3 (共 24 条)`). Press `←` / `→` for the previous or
+  next page. The ends do not wrap, and a page change selects its first row. Editing the query
+  returns to page one; `Esc` from a session list returns to the page that held the workspace.
 - **Enter or a click enters the workspace.**
   - A workspace **without sessions** is entered right away with a **new session** — DSH's own New
     Session in that workspace.
@@ -30,9 +34,9 @@ panel in DSH's floating overlay layer.
   unarchived, not `subagent` or `side` conversations, and not provisional blank sessions. The
   number on the right of a workspace row is that same count. A workspace whose sessions are all
   archived, blank or side conversations counts as "without sessions".
-- **Keyboard first.** `↑` / `↓` move the selection without wrapping, `Enter` switches, `Escape`
-  closes (or goes back from the session list). A pointer that sweeps over the list cannot steal the
-  selection for 200 ms after a keyboard step.
+- **Keyboard first.** `↑` / `↓` move the selection within the current page without wrapping, `←` /
+  `→` switch pages, `Enter` switches, `Escape` closes (or goes back from the session list). A
+  pointer that sweeps over the list cannot steal the selection for 200 ms after a keyboard step.
 - **No backdrop.** The panel is one card near the top of the window; the rest of the window stays
   visible and usable. Clicking outside the card closes it.
 
@@ -81,9 +85,11 @@ new combination.
 
 - Whether a workspace "has sessions" is decided from the client snapshots with DSH's visibility
   rules; a session that is not in the snapshot yet is not counted.
-- The session list has no text filter and does not page: it scrolls, and a very long list is
-  scrolled with the keyboard. A workspace that loses its last listed session while the panel is
-  open falls back to the workspace list.
+- Each page is fixed at nine rows. A page scrolls if its rows do not fit the window. The session
+  list has no text filter. A workspace that loses its last listed session while the panel is open
+  falls back to the workspace list.
+- The panel handles `←` / `→` itself even while the search input has focus, so the keys switch
+  pages instead of moving the text caret.
 - `⌘/Ctrl + Enter` and `Enter` in the panel are handled by the panel itself and never reach the
   session input behind it, so they cannot send or queue anything.
 - "New session" calls `ctx.uiWorkspace.startSession`, which is DSH's own New Session; whether a

@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const BINDING = { code: 'KeyM', modifiers: ['alt'] }
     const NEW_SESSION_BINDING = { code: 'Enter', modifiers: ['primary'] }
     const MOUSE_ENTER_SUPPRESS_MS = 200
+    const PAGE_SIZE = 9
 
     const dictionaries = {
       en: {
@@ -36,6 +37,7 @@ window.__ModuleLoader__.load({
         newSessionHint: '{keys} + Enter  New session',
         backHint: 'Esc  Back',
         running: 'Running',
+        pagination: '{current} / {total} (Total {totalItems})',
       },
       zh: {
         command: '切换 Workspace',
@@ -50,6 +52,7 @@ window.__ModuleLoader__.load({
         newSessionHint: '{keys} + Enter 新建 Session',
         backHint: 'Esc 返回',
         running: '运行中',
+        pagination: '{current} / {total} (共 {totalItems} 条)',
       },
     }
 
@@ -207,7 +210,15 @@ window.__ModuleLoader__.load({
      */
     function createPaletteController(ctx) {
       const listeners = new Set()
-      let state = { open: false, view: 'workspaces', workspaceId: undefined, query: '', selected: 0, status: 'ready' }
+      let state = {
+        open: false,
+        view: 'workspaces',
+        workspaceId: undefined,
+        query: '',
+        selected: 0,
+        page: 1,
+        status: 'ready',
+      }
       let rows = []
       let ranked = []
       let sessionRows = []
@@ -222,6 +233,9 @@ window.__ModuleLoader__.load({
         workspace: undefined,
         status: 'ready',
         total: 0,
+        page: 1,
+        pageCount: 0,
+        itemCount: 0,
       }
       let lastKeyboardNavAt = 0
       let switching = false
@@ -231,18 +245,48 @@ window.__ModuleLoader__.load({
       let outsideHandler
 
       const publish = () => {
+        const items = state.view === 'sessions' ? sessionRows : ranked
+        const pageCount = Math.ceil(items.length / PAGE_SIZE)
+        const start = (state.page - 1) * PAGE_SIZE
+        const pageItems = items.slice(start, start + PAGE_SIZE)
         snapshot = {
           open: state.open,
           view: state.view,
           query: state.query,
           selected: state.selected,
-          entries: ranked,
-          sessions: sessionRows,
+          entries: state.view === 'sessions' ? [] : pageItems,
+          sessions: state.view === 'sessions' ? pageItems : [],
           workspace: sessionHeader,
           status: state.status,
           total: rows.length,
+          page: state.page,
+          pageCount,
+          itemCount: items.length,
         }
         for (const listener of [...listeners]) listener()
+      }
+
+      /** Clamp a page number to the item count and report the resulting page count. */
+      const fitPage = (page, count) => {
+        const pageCount = Math.ceil(count / PAGE_SIZE)
+        return { page: Math.max(1, Math.min(page, Math.max(1, pageCount))), pageCount }
+      }
+
+      /** Clamp a page-local selection to the rows that page actually shows. */
+      const fitSelection = (selected, count, page) => {
+        const start = (page - 1) * PAGE_SIZE
+        const pageLength = Math.max(0, Math.min(PAGE_SIZE, count - start))
+        return Math.max(0, Math.min(selected, pageLength - 1))
+      }
+
+      /** Select the workspace at one index in the full filtered workspace list. */
+      const selectWorkspaceAt = (next, index) => {
+        const at = index === -1 ? 0 : index
+        return {
+          ...next,
+          page: Math.floor(at / PAGE_SIZE) + 1,
+          selected: at % PAGE_SIZE,
+        }
       }
 
       const readSources = () => {
@@ -268,7 +312,7 @@ window.__ModuleLoader__.load({
           if (item === undefined || visible.length === 0) {
             // The Workspace vanished or lost every listed session: fall back to the first level.
             const index = ranked.findIndex(entry => entry.row.workspaceId === next.workspaceId)
-            next = { ...next, view: 'workspaces', workspaceId: undefined, selected: index === -1 ? 0 : index }
+            next = selectWorkspaceAt({ ...next, view: 'workspaces', workspaceId: undefined }, index)
             sessionRows = []
             sessionHeader = undefined
           } else {
@@ -280,12 +324,22 @@ window.__ModuleLoader__.load({
               isCurrent: session.id === mainSessionId,
             }))
             sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
-            if (next.selected >= sessionRows.length) next = { ...next, selected: Math.max(0, sessionRows.length - 1) }
+            const fitted = fitPage(next.page, sessionRows.length)
+            next = {
+              ...next,
+              page: fitted.page,
+              selected: fitSelection(next.selected, sessionRows.length, fitted.page),
+            }
           }
         } else {
           sessionRows = []
           sessionHeader = undefined
-          if (next.selected >= ranked.length) next = { ...next, selected: Math.max(0, ranked.length - 1) }
+          const fitted = fitPage(next.page, ranked.length)
+          next = {
+            ...next,
+            page: fitted.page,
+            selected: fitSelection(next.selected, ranked.length, fitted.page),
+          }
         }
         state = next
         publish()
@@ -336,6 +390,7 @@ window.__ModuleLoader__.load({
           workspaceId: undefined,
           query: '',
           selected: 0,
+          page: 1,
           status: state.status,
         }
         restoreFocusTo = typeof document === 'undefined' ? null : document.activeElement
@@ -372,11 +427,15 @@ window.__ModuleLoader__.load({
         else open()
       }
 
-      const currentLength = () => (state.view === 'sessions' ? sessionRows.length : ranked.length)
+      const currentLength = () => {
+        const count = state.view === 'sessions' ? sessionRows.length : ranked.length
+        const start = (state.page - 1) * PAGE_SIZE
+        return Math.max(0, Math.min(PAGE_SIZE, count - start))
+      }
 
       const setQuery = value => {
         if (state.view !== 'workspaces' || value === state.query) return
-        state = { ...state, query: value, selected: 0 }
+        state = { ...state, query: value, selected: 0, page: 1 }
         refresh()
       }
 
@@ -389,6 +448,21 @@ window.__ModuleLoader__.load({
         publish()
         return true
       }
+
+      /** Go to one 1-based page without wrapping; a page change selects its first row. */
+      const goToPage = page => {
+        if (!Number.isInteger(page)) return false
+        const count = state.view === 'sessions' ? sessionRows.length : ranked.length
+        const pageCount = Math.ceil(count / PAGE_SIZE)
+        if (page < 1 || page > pageCount || page === state.page) return false
+        state = { ...state, page, selected: 0 }
+        lastKeyboardNavAt = Date.now()
+        publish()
+        return true
+      }
+
+      const prevPage = () => goToPage(state.page - 1)
+      const nextPage = () => goToPage(state.page + 1)
 
       const select = index => {
         if (index < 0 || index >= currentLength() || index === state.selected) return
@@ -423,7 +497,7 @@ window.__ModuleLoader__.load({
       const activate = () => {
         if (!state.open || switching || state.status !== 'ready') return
         if (state.view === 'sessions') {
-          const row = sessionRows[state.selected]
+          const row = sessionRows[(state.page - 1) * PAGE_SIZE + state.selected]
           if (row === undefined) return
           switching = true
           close({ restoreFocus: false })
@@ -436,7 +510,7 @@ window.__ModuleLoader__.load({
           }
           return
         }
-        const entry = ranked[state.selected]
+        const entry = ranked[(state.page - 1) * PAGE_SIZE + state.selected]
         if (entry === undefined) return
         const { byId, archived, items } = readSources()
         const item = items.find(candidate => candidate.workspaceId === entry.row.workspaceId)
@@ -445,7 +519,13 @@ window.__ModuleLoader__.load({
           startSession(entry.row.workspaceId)
           return
         }
-        state = { ...state, view: 'sessions', workspaceId: entry.row.workspaceId, selected: 0 }
+        state = {
+          ...state,
+          view: 'sessions',
+          workspaceId: entry.row.workspaceId,
+          selected: 0,
+          page: 1,
+        }
         refresh()
       }
 
@@ -460,12 +540,7 @@ window.__ModuleLoader__.load({
       const back = () => {
         if (!state.open || state.view !== 'sessions') return
         const index = ranked.findIndex(entry => entry.row.workspaceId === state.workspaceId)
-        state = {
-          ...state,
-          view: 'workspaces',
-          workspaceId: undefined,
-          selected: index === -1 ? 0 : index,
-        }
+        state = selectWorkspaceAt({ ...state, view: 'workspaces', workspaceId: undefined }, index)
         refresh()
       }
 
@@ -484,6 +559,9 @@ window.__ModuleLoader__.load({
         move,
         select,
         hover,
+        goToPage,
+        prevPage,
+        nextPage,
         activate,
         newSession,
         back,
@@ -496,7 +574,7 @@ window.__ModuleLoader__.load({
         top: '15vh',
         left: '50%',
         transform: 'translateX(-50%)',
-        width: 'min(560px, 92vw)',
+        width: 'min(92vw, clamp(560px, 60vw, 880px))',
         maxHeight: '60vh',
         display: 'flex',
         flexDirection: 'column',
@@ -506,7 +584,7 @@ window.__ModuleLoader__.load({
         outline: 'none',
         background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-panel)',
+        borderRadius: 'var(--dsw-radius-md)',
         boxShadow: 'var(--dsw-elevation-prominent)',
         color: 'var(--dsw-alias-label-primary)',
         fontFamily: 'var(--dsw-font-family)',
@@ -541,7 +619,7 @@ window.__ModuleLoader__.load({
         gap: '4px',
         padding: '4px 10px',
         border: '1px solid var(--dsw-alias-button-ghost-active-border)',
-        borderRadius: 'var(--dsw-radius-sm)',
+        borderRadius: 'var(--dsw-radius-xs)',
         background: 'var(--dsw-alias-button-ghost-active-fill)',
         color: 'var(--dsw-alias-label-primary)',
         fontFamily: 'inherit',
@@ -569,7 +647,7 @@ window.__ModuleLoader__.load({
         alignItems: 'center',
         gap: '8px',
         padding: '6px 8px',
-        borderRadius: 'var(--dsw-radius-sm)',
+        borderRadius: 'var(--dsw-radius-xs)',
         cursor: 'pointer',
         background: selected ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
         boxShadow: selected ? 'inset 2px 0 0 var(--dsw-alias-brand-primary)' : 'none',
@@ -603,7 +681,7 @@ window.__ModuleLoader__.load({
       badge: {
         flex: '0 0 auto',
         padding: '1px 6px',
-        borderRadius: 'var(--dsw-radius-sm)',
+        borderRadius: 'var(--dsw-radius-xs)',
         border: '1px solid var(--dsw-alias-border-l2)',
         fontSize: '11px',
         lineHeight: '16px',
@@ -615,6 +693,18 @@ window.__ModuleLoader__.load({
         fontSize: 'var(--dsw-font-s-14-font-size, 14px)',
         lineHeight: '20px',
         color: 'var(--dsw-alias-label-secondary)',
+      },
+      footer: {
+        flex: '0 0 auto',
+        display: 'flex',
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+        padding: '6px 12px',
+        borderTop: '1px solid var(--dsw-alias-border-l1)',
+        fontSize: '12px',
+        lineHeight: '16px',
+        color: 'var(--dsw-alias-label-tertiary)',
+        fontVariantNumeric: 'tabular-nums',
       },
     }
 
@@ -687,7 +777,6 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!snapshot.open) return undefined
-        itemRefs.current = []
         const focus = () => {
           const node = snapshot.view === 'sessions' ? cardRef.current : inputRef.current
           if (node && typeof node.focus === 'function') node.focus()
@@ -705,7 +794,7 @@ window.__ModuleLoader__.load({
         const node = itemRefs.current[snapshot.selected]
         if (node && typeof node.scrollIntoView === 'function')
           node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }, [snapshot.open, snapshot.view, snapshot.selected, snapshot.query])
+      }, [snapshot.open, snapshot.view, snapshot.selected, snapshot.query, snapshot.page])
 
       if (!snapshot.open) return null
 
@@ -720,6 +809,12 @@ window.__ModuleLoader__.load({
         } else if (key === 'ArrowUp') {
           event.preventDefault()
           controller.move(-1)
+        } else if (key === 'ArrowLeft') {
+          event.preventDefault()
+          controller.prevPage()
+        } else if (key === 'ArrowRight') {
+          event.preventDefault()
+          controller.nextPage()
         } else if (key === 'Enter') {
           event.preventDefault()
           if (event.repeat) {
@@ -863,6 +958,19 @@ window.__ModuleLoader__.load({
                 ),
               )
 
+      const pagination =
+        message === null && snapshot.itemCount > 0 && snapshot.pageCount > 0
+          ? React.createElement(
+              'div',
+              { style: styles.footer, 'data-mint-pagination': '', role: 'status', 'aria-live': 'polite' },
+              translate('pagination', {
+                current: snapshot.page,
+                total: snapshot.pageCount,
+                totalItems: snapshot.itemCount,
+              }),
+            )
+          : null
+
       return React.createElement(
         'div',
         {
@@ -876,6 +984,7 @@ window.__ModuleLoader__.load({
         },
         head,
         React.createElement('div', { role: 'listbox', style: styles.list }, body),
+        pagination,
       )
     }
 

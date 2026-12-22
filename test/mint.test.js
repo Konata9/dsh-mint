@@ -779,3 +779,315 @@ test('Cmd/Ctrl + Enter in the session view starts a new session and Esc goes bac
   assert.equal(harness.controller.getSnapshot().view, 'sessions')
   assert.equal(harness.opened.length, 1)
 })
+
+/** `count` workspaces without sessions, ordered by an increasing creation time. */
+function numberedWorkspaces(count) {
+  return Array.from({ length: count }, (_, index) => {
+    const number = index + 1
+    return workspace(
+      `w${number}`,
+      `Workspace ${number}`,
+      `/workspace/${number}`,
+      [],
+      new Date(at('2026-01-01T00:00:00.000Z') + number * 1000).toISOString(),
+    )
+  })
+}
+
+/** 12 workspaces with one session each, so entering and leaving one is possible. */
+function workspacesWithSessions(count) {
+  const items = []
+  const sessions = {}
+  for (let number = 1; number <= count; number += 1) {
+    const updatedAt = at('2026-01-01T00:00:00.000Z') + number * 1000
+    items.push(
+      workspace(
+        `w${number}`,
+        `Workspace ${number}`,
+        `/workspace/${number}`,
+        [`s${number}`],
+        new Date(updatedAt).toISOString(),
+      ),
+    )
+    sessions[`s${number}`] = session(`s${number}`, updatedAt)
+  }
+  return { items, sessions }
+}
+
+test('pages the workspace list nine at a time and never wraps', () => {
+  const items = numberedWorkspaces(20)
+  const orderedIds = items.map(item => item.workspaceId).reverse()
+  const { controller } = createHarness({ items })
+
+  controller.open()
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 1)
+  assert.equal(snapshot.pageCount, 3)
+  assert.equal(snapshot.itemCount, 20)
+  assert.equal(snapshot.total, 20)
+  assert.deepEqual(ids(controller), orderedIds.slice(0, 9))
+  assert.equal(controller.prevPage(), false)
+  assert.equal(controller.getSnapshot().page, 1)
+
+  assert.equal(controller.nextPage(), true)
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.selected, 0)
+  assert.deepEqual(ids(controller), orderedIds.slice(9, 18))
+
+  assert.equal(controller.nextPage(), true)
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 3)
+  assert.deepEqual(ids(controller), orderedIds.slice(18))
+  assert.equal(controller.nextPage(), false)
+  assert.equal(controller.getSnapshot().page, 3)
+
+  assert.equal(controller.goToPage(1), true)
+  assert.equal(controller.getSnapshot().page, 1)
+  assert.equal(controller.goToPage(4), false)
+  assert.equal(controller.goToPage(1), false)
+})
+
+test('a page change selects the first row and movement stays inside that page', () => {
+  const { controller, opened } = createHarness({ items: numberedWorkspaces(10) })
+  controller.open()
+
+  assert.equal(controller.move(8), true)
+  assert.equal(controller.getSnapshot().selected, 8)
+  assert.equal(controller.move(1), false)
+  assert.equal(controller.nextPage(), true)
+
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.selected, 0)
+  assert.equal(snapshot.pageCount, 2)
+  assert.equal(snapshot.itemCount, 10)
+  // Page 2 holds only the oldest workspace; arrow movement cannot leave this page.
+  assert.equal(ids(controller).length, 1)
+  assert.equal(controller.move(-1), false)
+  assert.equal(controller.move(1), false)
+  assert.equal(controller.nextPage(), false)
+
+  controller.activate()
+  assert.deepEqual(opened, [{ kind: 'new-session', id: 'w1' }])
+  assert.equal(controller.getSnapshot().open, false)
+})
+
+test('a query change resets to page one while going back restores the workspace page', () => {
+  const { controller } = createHarness(workspacesWithSessions(12))
+  controller.open()
+
+  controller.nextPage()
+  controller.move(1)
+  const entered = ids(controller)[1]
+  assert.equal(entered, 'w2')
+  controller.activate()
+  assert.equal(controller.getSnapshot().view, 'sessions')
+  assert.equal(controller.getSnapshot().workspace.workspaceId, 'w2')
+  assert.equal(controller.getSnapshot().page, 1)
+
+  controller.back()
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'workspaces')
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.selected, 1)
+  assert.equal(ids(controller)[snapshot.selected], 'w2')
+
+  // Any query edit starts from the first page of the newly filtered list.
+  controller.setQuery('Workspace')
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 1)
+  assert.equal(snapshot.selected, 0)
+  assert.equal(snapshot.itemCount, 12)
+  assert.equal(ids(controller).length, 9)
+})
+
+test('pages the session list nine at a time and activates the row on the current page', () => {
+  const sessionIdList = Array.from({ length: 11 }, (_, index) => `s${index + 1}`)
+  const sessions = {}
+  for (let number = 1; number <= 11; number += 1) {
+    sessions[`s${number}`] = session(`s${number}`, at('2026-01-01T00:00:00.000Z') + number * 1000)
+  }
+  const { controller, opened } = createHarness({
+    items: [workspace('w1', 'one', '/one', sessionIdList)],
+    sessions,
+  })
+
+  controller.open()
+  controller.activate()
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'sessions')
+  assert.equal(snapshot.page, 1)
+  assert.equal(snapshot.pageCount, 2)
+  assert.equal(snapshot.itemCount, 11)
+  assert.deepEqual(sessionIds(controller), ['s11', 's10', 's9', 's8', 's7', 's6', 's5', 's4', 's3'])
+
+  assert.equal(controller.nextPage(), true)
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.selected, 0)
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+  controller.move(1)
+  controller.activate()
+  assert.deepEqual(opened, [{ kind: 'session', id: 's1' }])
+})
+
+test('live list changes clamp the page and selection to the remaining rows', () => {
+  const { controller, workspaces, listeners } = createHarness({ items: numberedWorkspaces(20) })
+  controller.open()
+  controller.nextPage()
+  controller.nextPage()
+  controller.move(1)
+  assert.equal(controller.getSnapshot().page, 3)
+  assert.equal(controller.getSnapshot().selected, 1)
+
+  workspaces.items = workspaces.items.slice(0, 10)
+  for (const listener of listeners.workspaces) listener()
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.pageCount, 2)
+  assert.equal(snapshot.itemCount, 10)
+  assert.equal(snapshot.selected, 0)
+  assert.equal(ids(controller).length, 1)
+
+  workspaces.items = []
+  for (const listener of listeners.workspaces) listener()
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 1)
+  assert.equal(snapshot.pageCount, 0)
+  assert.equal(snapshot.itemCount, 0)
+  assert.equal(snapshot.selected, 0)
+  assert.deepEqual(ids(controller), [])
+})
+
+test('a session-list fallback lands on the workspace page that holds the workspace', () => {
+  const { controller, workspaces, listeners } = createHarness(workspacesWithSessions(12))
+  controller.open()
+  controller.nextPage()
+  controller.move(1)
+  assert.equal(ids(controller)[1], 'w2')
+  controller.activate()
+  assert.equal(controller.getSnapshot().view, 'sessions')
+
+  workspaces.archivedSessionIds = ['s2']
+  for (const listener of listeners.workspaces) listener()
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'workspaces')
+  assert.equal(snapshot.page, 2)
+  assert.equal(snapshot.selected, 1)
+  assert.equal(ids(controller)[snapshot.selected], 'w2')
+})
+
+test('renders only the current page and a pagination footer', () => {
+  const harness = createHarness({ items: numberedWorkspaces(10) })
+  harness.controller.open()
+  let tree = renderPalette(harness)
+  let options = findAll(tree, 'div').filter(node => node.props.role === 'option')
+  assert.equal(options.length, 9)
+  assert.equal(textOf(tree).includes('pagination:{"current":1,"total":2,"totalItems":10}'), true)
+
+  harness.controller.nextPage()
+  tree = renderPalette(harness)
+  options = findAll(tree, 'div').filter(node => node.props.role === 'option')
+  assert.equal(options.length, 1)
+  assert.equal(textOf(tree).includes('pagination:{"current":2,"total":2,"totalItems":10}'), true)
+  assert.equal(textOf(tree).includes('Workspace 1'), true)
+})
+
+test('shows a one-page footer and hides it for empty, loading and unmatched lists', () => {
+  const single = createHarness({ items: numberedWorkspaces(1) })
+  single.controller.open()
+  assert.equal(textOf(renderPalette(single)).includes('pagination:{"current":1,"total":1,"totalItems":1}'), true)
+
+  const empty = createHarness({ items: [] })
+  empty.controller.open()
+  assert.equal(
+    findAll(renderPalette(empty), 'div').some(node => node.props['data-mint-pagination'] !== undefined),
+    false,
+  )
+
+  const loading = createHarness({ items: numberedWorkspaces(10), phase: 'pending' })
+  loading.controller.open()
+  assert.equal(
+    findAll(renderPalette(loading), 'div').some(node => node.props['data-mint-pagination'] !== undefined),
+    false,
+  )
+
+  const unmatched = createHarness({ items: numberedWorkspaces(10) })
+  unmatched.controller.open()
+  unmatched.controller.setQuery('nothing matches this')
+  assert.equal(
+    findAll(renderPalette(unmatched), 'div').some(node => node.props['data-mint-pagination'] !== undefined),
+    false,
+  )
+})
+
+test('left and right arrows page the panel list and consume the key at both boundaries', () => {
+  const harness = createHarness({ items: numberedWorkspaces(10) })
+  harness.controller.open()
+  const keyEvent = key => {
+    const event = {
+      key,
+      repeat: false,
+      metaKey: false,
+      ctrlKey: false,
+      target: null,
+      prevented: 0,
+      stopped: 0,
+      preventDefault() {
+        event.prevented += 1
+      },
+      stopPropagation() {
+        event.stopped += 1
+      },
+    }
+    return event
+  }
+  const cardOf = tree => findAll(tree, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+
+  let right = keyEvent('ArrowRight')
+  cardOf(renderPalette(harness)).props.onKeyDown(right)
+  assert.equal(harness.controller.getSnapshot().page, 2)
+  assert.equal(right.prevented, 1)
+  assert.equal(right.stopped, 1)
+
+  // At the last page the key is still consumed, but the page does not wrap.
+  right = keyEvent('ArrowRight')
+  cardOf(renderPalette(harness)).props.onKeyDown(right)
+  assert.equal(harness.controller.getSnapshot().page, 2)
+  assert.equal(right.prevented, 1)
+  assert.equal(right.stopped, 1)
+
+  const left = keyEvent('ArrowLeft')
+  cardOf(renderPalette(harness)).props.onKeyDown(left)
+  assert.equal(harness.controller.getSnapshot().page, 1)
+  assert.equal(left.prevented, 1)
+  assert.equal(left.stopped, 1)
+
+  const first = keyEvent('ArrowLeft')
+  cardOf(renderPalette(harness)).props.onKeyDown(first)
+  assert.equal(harness.controller.getSnapshot().page, 1)
+  assert.equal(first.prevented, 1)
+  assert.equal(first.stopped, 1)
+})
+
+test('uses a responsive 60vw card width and tighter corners', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
+  })
+  harness.controller.open()
+
+  let tree = renderPalette(harness)
+  const card = findAll(tree, 'div').find(node => node.props['data-mint-palette'] !== undefined)
+  assert.equal(card.props.style.width, 'min(92vw, clamp(560px, 60vw, 880px))')
+  assert.equal(card.props.style.borderRadius, 'var(--dsw-radius-md)')
+  const workspaceOption = findAll(tree, 'div').find(node => node.props.role === 'option')
+  assert.equal(workspaceOption.props.style.borderRadius, 'var(--dsw-radius-xs)')
+
+  harness.controller.activate()
+  tree = renderPalette(harness)
+  const sessionOption = findAll(tree, 'div').find(node => node.props.role === 'option')
+  assert.equal(sessionOption.props.style.borderRadius, 'var(--dsw-radius-xs)')
+  assert.equal(findAll(tree, 'button')[0].props.style.borderRadius, 'var(--dsw-radius-xs)')
+})
