@@ -29,12 +29,6 @@ window.__ModuleLoader__.load({
       completed: 'var(--dsw-alias-state-success-primary)',
       failed: 'var(--dsw-alias-state-error-primary)',
     }
-    const SESSION_TONE_LABELS = {
-      running: 'running',
-      attention: 'attention',
-      completed: 'completed',
-      failed: 'statusFailed',
-    }
     const SPINNER_CSS = `
       [data-mint-session-spinner-track],
       [data-mint-session-spinner-arc] {
@@ -301,17 +295,34 @@ window.__ModuleLoader__.load({
       return 'ready'
     }
 
-    /** Run one callback after the browser has painted, or on the next macrotask. */
+    /** Run one callback after the browser has painted, or on the next macrotask; returns its canceller. */
     function afterPaint(callback) {
       if (typeof requestAnimationFrame === 'function') {
-        return requestAnimationFrame(() => callback())
+        const handle = requestAnimationFrame(() => callback())
+        return () => cancelAnimationFrame(handle)
       }
-      return setTimeout(callback, 0)
+      const handle = setTimeout(callback, 0)
+      return () => clearTimeout(handle)
+    }
+
+    /** How many pages one item count fills. */
+    function pageCountOf(count) {
+      return Math.ceil(count / PAGE_SIZE)
+    }
+
+    /** How many rows one page of an item count actually shows. */
+    function pageLength(count, page) {
+      return Math.max(0, Math.min(PAGE_SIZE, count - (page - 1) * PAGE_SIZE))
+    }
+
+    /** The dictionary key of one tone; only the failed tone is named differently. */
+    function toneLabel(tone) {
+      return tone === 'failed' ? 'statusFailed' : tone
     }
 
     /**
      * The panel's state machine: visibility, level, query, selection and
-     * switching. The React view only renders snapshots of it.
+     * navigation. The React view only renders snapshots of it.
      */
     function createPaletteController(ctx) {
       const listeners = new Set()
@@ -343,7 +354,6 @@ window.__ModuleLoader__.load({
         itemCount: 0,
       }
       let lastKeyboardNavAt = 0
-      let switching = false
       let restoreFocusTo = null
       let stopWorkspaces
       let stopSessions
@@ -351,11 +361,13 @@ window.__ModuleLoader__.load({
       let outsideHandler
       // DSH's public status snapshot hides a failed completion once it is read;
       // the reading record keeps the latest-turn failure visible until the next turn.
-      const readingState = ctx.uiSession?.sessionStatus?.reading?.state
+      const readingState = ctx.uiSession.sessionStatus.reading?.state
+
+      /** The rows one level currently holds. */
+      const itemsOf = view => (view === 'sessions' ? sessionRows : ranked)
 
       const publish = () => {
-        const items = state.view === 'sessions' ? sessionRows : ranked
-        const pageCount = Math.ceil(items.length / PAGE_SIZE)
+        const items = itemsOf(state.view)
         const start = (state.page - 1) * PAGE_SIZE
         const pageItems = items.slice(start, start + PAGE_SIZE)
         snapshot = {
@@ -369,30 +381,26 @@ window.__ModuleLoader__.load({
           status: state.status,
           total: rows.length,
           page: state.page,
-          pageCount,
+          pageCount: pageCountOf(items.length),
           itemCount: items.length,
         }
         for (const listener of [...listeners]) listener()
       }
 
-      /** Clamp a page number to the item count and report the resulting page count. */
-      const fitPage = (page, count) => {
-        const pageCount = Math.ceil(count / PAGE_SIZE)
-        return { page: Math.max(1, Math.min(page, Math.max(1, pageCount))), pageCount }
+      /** Clamp a page number and its page-local selection to the rows that page shows. */
+      const fitPaging = (next, count) => {
+        const page = Math.max(1, Math.min(next.page, Math.max(1, pageCountOf(count))))
+        return { ...next, page, selected: Math.max(0, Math.min(next.selected, pageLength(count, page) - 1)) }
       }
 
-      /** Clamp a page-local selection to the rows that page actually shows. */
-      const fitSelection = (selected, count, page) => {
-        const start = (page - 1) * PAGE_SIZE
-        const pageLength = Math.max(0, Math.min(PAGE_SIZE, count - start))
-        return Math.max(0, Math.min(selected, pageLength - 1))
-      }
-
-      /** Select the workspace at one index in the full filtered workspace list. */
-      const selectWorkspaceAt = (next, index) => {
+      /** The first level, with one Workspace selected at its index in the filtered list. */
+      const toWorkspaceList = (next, workspaceId) => {
+        const index = ranked.findIndex(entry => entry.row.workspaceId === workspaceId)
         const at = index === -1 ? 0 : index
         return {
           ...next,
+          view: 'workspaces',
+          workspaceId: undefined,
           page: Math.floor(at / PAGE_SIZE) + 1,
           selected: at % PAGE_SIZE,
         }
@@ -412,46 +420,44 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const refresh = () => {
-        const { workspaces, sessions, byId, archived, items, readingItems } = readSources()
-        rows = deriveRows(workspaces, sessions)
+      /** Project the sources into the Workspace rows and their ranking for the current query. */
+      const rederive = sources => {
+        rows = deriveRows(sources.workspaces, sources.sessions)
         ranked = rankRows(rows, state.query)
-        let next = { ...state, status: readStatus(workspaces) }
+      }
+
+      /** Keep the session list in sync with its Workspace, or fall back to the first level. */
+      const reconcileSessionView = (next, sources) => {
+        const item = sources.items.find(entry => entry.workspaceId === next.workspaceId)
+        const visible = item === undefined ? [] : visibleSessionsOf(item, sources.byId, sources.archived)
+        if (item === undefined || visible.length === 0) {
+          // The Workspace vanished or lost every listed session: fall back to the first level.
+          sessionRows = []
+          sessionHeader = undefined
+          return toWorkspaceList(next, next.workspaceId)
+        }
+        const mainSessionId = mainSessionIdOf(sources.sessions)
+        sessionRows = visible.map(session => ({
+          sessionId: session.id,
+          title: session.displayTitle || session.id,
+          running: session.running === true,
+          isCurrent: session.id === mainSessionId,
+          lastTurnFailed: sources.readingItems[session.id]?.failed === true,
+        }))
+        sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
+        return fitPaging(next, sessionRows.length)
+      }
+
+      const refresh = () => {
+        const sources = readSources()
+        rederive(sources)
+        let next = { ...state, status: readStatus(sources.workspaces) }
         if (next.view === 'sessions') {
-          const item = items.find(entry => entry.workspaceId === next.workspaceId)
-          const visible = item === undefined ? [] : visibleSessionsOf(item, byId, archived)
-          if (item === undefined || visible.length === 0) {
-            // The Workspace vanished or lost every listed session: fall back to the first level.
-            const index = ranked.findIndex(entry => entry.row.workspaceId === next.workspaceId)
-            next = selectWorkspaceAt({ ...next, view: 'workspaces', workspaceId: undefined }, index)
-            sessionRows = []
-            sessionHeader = undefined
-          } else {
-            const mainSessionId = mainSessionIdOf(sessions)
-            sessionRows = visible.map(session => ({
-              sessionId: session.id,
-              title: session.displayTitle || session.title || session.id,
-              running: session.running === true,
-              isCurrent: session.id === mainSessionId,
-              lastTurnFailed: readingItems[session.id]?.failed === true,
-            }))
-            sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
-            const fitted = fitPage(next.page, sessionRows.length)
-            next = {
-              ...next,
-              page: fitted.page,
-              selected: fitSelection(next.selected, sessionRows.length, fitted.page),
-            }
-          }
+          next = reconcileSessionView(next, sources)
         } else {
           sessionRows = []
           sessionHeader = undefined
-          const fitted = fitPage(next.page, ranked.length)
-          next = {
-            ...next,
-            page: fitted.page,
-            selected: fitSelection(next.selected, ranked.length, fitted.page),
-          }
+          next = fitPaging(next, ranked.length)
         }
         state = next
         publish()
@@ -506,7 +512,6 @@ window.__ModuleLoader__.load({
           query: '',
           selected: 0,
           page: 1,
-          status: state.status,
         }
         restoreFocusTo = typeof document === 'undefined' ? null : document.activeElement
         refresh()
@@ -542,11 +547,7 @@ window.__ModuleLoader__.load({
         else open()
       }
 
-      const currentLength = () => {
-        const count = state.view === 'sessions' ? sessionRows.length : ranked.length
-        const start = (state.page - 1) * PAGE_SIZE
-        return Math.max(0, Math.min(PAGE_SIZE, count - start))
-      }
+      const currentLength = () => pageLength(itemsOf(state.view).length, state.page)
 
       const setQuery = value => {
         if (state.view !== 'workspaces' || value === state.query) return
@@ -567,8 +568,7 @@ window.__ModuleLoader__.load({
       /** Go to one 1-based page without wrapping; a page change selects its first row. */
       const goToPage = page => {
         if (!Number.isInteger(page)) return false
-        const count = state.view === 'sessions' ? sessionRows.length : ranked.length
-        const pageCount = Math.ceil(count / PAGE_SIZE)
+        const pageCount = pageCountOf(itemsOf(state.view).length)
         if (page < 1 || page > pageCount || page === state.page) return false
         state = { ...state, page, selected: 0 }
         lastKeyboardNavAt = Date.now()
@@ -579,6 +579,7 @@ window.__ModuleLoader__.load({
       const prevPage = () => goToPage(state.page - 1)
       const nextPage = () => goToPage(state.page + 1)
 
+      /** Select one page-local row without activating it. */
       const select = index => {
         if (index < 0 || index >= currentLength() || index === state.selected) return
         state = { ...state, selected: index }
@@ -593,44 +594,35 @@ window.__ModuleLoader__.load({
 
       /** Close the panel and let DSH open a new session in one Workspace. */
       const startSession = workspaceId => {
-        switching = true
         close({ restoreFocus: false })
         try {
           ctx.uiWorkspace.startSession(workspaceId)
         } catch (error) {
           console.warn('[mint] new session failed:', error)
-        } finally {
-          switching = false
+        }
+      }
+
+      /** Open the selected session and close the panel. */
+      const activateSession = () => {
+        const row = sessionRows[(state.page - 1) * PAGE_SIZE + state.selected]
+        if (row === undefined) return
+        close({ restoreFocus: false })
+        try {
+          ctx.uiWorkspace.openSession(row.sessionId)
+        } catch (error) {
+          console.warn('[mint] session switch failed:', error)
         }
       }
 
       /**
-       * Enter or a click on the selected row: a Workspace without listed
-       * sessions starts a new one, otherwise the panel shows its sessions; in
-       * the session list it opens the selected session.
+       * Enter the selected Workspace: one without listed sessions starts a new
+       * one, otherwise the panel shows its session list.
        */
-      const activate = () => {
-        if (!state.open || switching || state.status !== 'ready') return
-        if (state.view === 'sessions') {
-          const row = sessionRows[(state.page - 1) * PAGE_SIZE + state.selected]
-          if (row === undefined) return
-          switching = true
-          close({ restoreFocus: false })
-          try {
-            ctx.uiWorkspace.openSession(row.sessionId)
-          } catch (error) {
-            console.warn('[mint] session switch failed:', error)
-          } finally {
-            switching = false
-          }
-          return
-        }
+      const activateWorkspace = () => {
         const entry = ranked[(state.page - 1) * PAGE_SIZE + state.selected]
         if (entry === undefined) return
-        const { byId, archived, items } = readSources()
-        const item = items.find(candidate => candidate.workspaceId === entry.row.workspaceId)
-        const visible = item === undefined ? [] : visibleSessionsOf(item, byId, archived)
-        if (visible.length === 0) {
+        // The row's own count decides, so the number shown and the action always agree.
+        if (entry.row.sessionCount === 0) {
           startSession(entry.row.workspaceId)
           return
         }
@@ -644,9 +636,24 @@ window.__ModuleLoader__.load({
         refresh()
       }
 
+      /** Enter or a click on the selected row, in whichever level is showing. */
+      const activate = () => {
+        if (!state.open || state.status !== 'ready') return
+        if (state.view === 'sessions') activateSession()
+        else activateWorkspace()
+      }
+
+      /** A click on one row: select it and activate it in one published step. */
+      const activateAt = index => {
+        if (!state.open || state.status !== 'ready') return
+        if (index < 0 || index >= currentLength()) return
+        state = { ...state, selected: index }
+        activate()
+      }
+
       /** The session list's New session action: DSH's own New Session in this Workspace. */
       const newSession = () => {
-        if (!state.open || switching || state.view !== 'sessions' || state.status !== 'ready') return
+        if (!state.open || state.view !== 'sessions' || state.status !== 'ready') return
         if (state.workspaceId === undefined) return
         startSession(state.workspaceId)
       }
@@ -654,8 +661,7 @@ window.__ModuleLoader__.load({
       /** Leave the session list for the Workspace list, keeping the query and the Workspace. */
       const back = () => {
         if (!state.open || state.view !== 'sessions') return
-        const index = ranked.findIndex(entry => entry.row.workspaceId === state.workspaceId)
-        state = selectWorkspaceAt({ ...state, view: 'workspaces', workspaceId: undefined }, index)
+        state = toWorkspaceList(state, state.workspaceId)
         refresh()
       }
 
@@ -672,12 +678,12 @@ window.__ModuleLoader__.load({
         toggle,
         setQuery,
         move,
-        select,
         hover,
         goToPage,
         prevPage,
         nextPage,
         activate,
+        activateAt,
         newSession,
         back,
       }
@@ -934,9 +940,86 @@ window.__ModuleLoader__.load({
 
     /** Subscribe one component to the controller's snapshots. */
     function useController(controller) {
-      const [snapshot, setSnapshot] = React.useState(() => controller.getSnapshot())
-      React.useEffect(() => controller.subscribe(() => setSnapshot(controller.getSnapshot())), [])
-      return snapshot
+      return React.useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+    }
+
+    /** One selectable row: the option semantics, hover, click and row ref both levels share. */
+    function OptionRow({ index, selected, controller, itemRefs, marker, title, detail, badge, trailing }) {
+      return React.createElement(
+        'div',
+        {
+          role: 'option',
+          'aria-selected': selected,
+          style: styles.row(selected),
+          onMouseEnter: () => controller.hover(index),
+          onClick: () => controller.activateAt(index),
+          ref: node => {
+            itemRefs.current[index] = node
+          },
+        },
+        React.createElement(
+          'div',
+          { style: styles.text },
+          React.createElement('div', { style: styles.title }, marker, title),
+          detail === undefined ? null : React.createElement('div', { style: styles.path }, detail),
+        ),
+        badge ? React.createElement('span', { style: styles.badge }, badge) : null,
+        trailing,
+      )
+    }
+
+    /** The session level's header: Workspace title and path, New session action and key hints. */
+    function SessionHeader({ workspace, translate, newSessionKeys, onNewSession }) {
+      return React.createElement(
+        'div',
+        null,
+        React.createElement(
+          'div',
+          { style: styles.headerRow },
+          React.createElement(
+            'div',
+            { style: styles.text },
+            React.createElement('div', { style: styles.headerTitle }, workspace.title),
+            React.createElement('div', { style: styles.path }, workspace.path),
+          ),
+          React.createElement(NewSessionButton, { label: translate('newSession'), onClick: onNewSession }),
+        ),
+        React.createElement(
+          'div',
+          { style: styles.hintRow },
+          translate('newSessionHint', { keys: newSessionKeys }),
+          ' · ',
+          translate('backHint'),
+        ),
+      )
+    }
+
+    /** The workspace level's filter row. */
+    function FilterInput({ inputRef, query, translate, onChange }) {
+      return React.createElement(
+        'div',
+        { style: styles.inputRow },
+        React.createElement(SearchIcon),
+        React.createElement('input', {
+          ref: inputRef,
+          value: query,
+          placeholder: translate('placeholder'),
+          'aria-label': translate('ariaLabel'),
+          autoComplete: 'off',
+          spellCheck: false,
+          style: styles.input,
+          onChange,
+        }),
+        React.createElement('span', { style: styles.hint }, '↵'),
+      )
+    }
+
+    /** The workspace level's placeholder text, or null when it has rows to show. */
+    function emptyMessage(snapshot, translate) {
+      if (snapshot.status === 'loading') return translate('loading')
+      if (snapshot.status === 'error') return translate('failed')
+      if (snapshot.entries.length > 0) return null
+      return translate(snapshot.total === 0 ? 'empty' : 'noMatch')
     }
 
     function MintPalette({ controller, translate, newSessionKeys, useSessionStatus }) {
@@ -948,16 +1031,10 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!snapshot.open) return undefined
-        const focus = () => {
+        return afterPaint(() => {
           const node = snapshot.view === 'sessions' ? cardRef.current : inputRef.current
           if (node && typeof node.focus === 'function') node.focus()
-        }
-        if (typeof requestAnimationFrame === 'function') {
-          const handle = requestAnimationFrame(focus)
-          return () => cancelAnimationFrame(handle)
-        }
-        const handle = setTimeout(focus, 0)
-        return () => clearTimeout(handle)
+        })
       }, [snapshot.open, snapshot.view])
 
       React.useEffect(() => {
@@ -969,95 +1046,48 @@ window.__ModuleLoader__.load({
 
       if (!snapshot.open) return null
 
-      const onKeyDown = event => {
-        const target = event.target
-        // The New session button handles its own activation.
-        if (target && typeof target.closest === 'function' && target.closest('button') !== null) return
-        const key = event.key
-        if (key === 'ArrowDown') {
-          event.preventDefault()
-          controller.move(1)
-        } else if (key === 'ArrowUp') {
-          event.preventDefault()
-          controller.move(-1)
-        } else if (key === 'ArrowLeft') {
-          event.preventDefault()
-          controller.prevPage()
-        } else if (key === 'ArrowRight') {
-          event.preventDefault()
-          controller.nextPage()
-        } else if (key === 'Enter') {
-          event.preventDefault()
-          if (event.repeat) {
-            event.stopPropagation()
-            return
-          }
-          if (snapshot.view === 'sessions' && (event.metaKey || event.ctrlKey)) controller.newSession()
+      const inSessions = snapshot.view === 'sessions'
+
+      const keyActions = {
+        ArrowDown: () => controller.move(1),
+        ArrowUp: () => controller.move(-1),
+        ArrowLeft: () => controller.prevPage(),
+        ArrowRight: () => controller.nextPage(),
+        Enter: event => {
+          // A held Enter must not activate twice.
+          if (event.repeat) return
+          if (inSessions && (event.metaKey || event.ctrlKey)) controller.newSession()
           else controller.activate()
-        } else if (key === 'Escape') {
-          event.preventDefault()
-          if (snapshot.view === 'sessions') controller.back()
+        },
+        Escape: () => {
+          if (inSessions) controller.back()
           else controller.close()
-        } else {
-          return
-        }
+        },
+      }
+
+      const onKeyDown = event => {
+        const run = keyActions[event.key]
+        if (run === undefined) return
+        event.preventDefault()
+        run(event)
         event.stopPropagation()
       }
 
-      const inSessions = snapshot.view === 'sessions' && snapshot.workspace !== undefined
-
       const head = inSessions
-        ? React.createElement(
-            'div',
-            null,
-            React.createElement(
-              'div',
-              { style: styles.headerRow },
-              React.createElement(
-                'div',
-                { style: styles.text },
-                React.createElement('div', { style: styles.headerTitle }, snapshot.workspace.title),
-                React.createElement('div', { style: styles.path }, snapshot.workspace.path),
-              ),
-              React.createElement(NewSessionButton, {
-                label: translate('newSession'),
-                onClick: () => controller.newSession(),
-              }),
-            ),
-            React.createElement(
-              'div',
-              { style: styles.hintRow },
-              translate('newSessionHint', { keys: newSessionKeys }),
-              ' · ',
-              translate('backHint'),
-            ),
-          )
-        : React.createElement(
-            'div',
-            { style: styles.inputRow },
-            React.createElement(SearchIcon),
-            React.createElement('input', {
-              ref: inputRef,
-              value: snapshot.query,
-              placeholder: translate('placeholder'),
-              'aria-label': translate('ariaLabel'),
-              autoComplete: 'off',
-              spellCheck: false,
-              style: styles.input,
-              onChange: event => controller.setQuery(event.target.value),
-            }),
-            React.createElement('span', { style: styles.hint }, '↵'),
-          )
+        ? React.createElement(SessionHeader, {
+            workspace: snapshot.workspace,
+            translate,
+            newSessionKeys,
+            onNewSession: () => controller.newSession(),
+          })
+        : React.createElement(FilterInput, {
+            inputRef,
+            query: snapshot.query,
+            translate,
+            onChange: event => controller.setQuery(event.target.value),
+          })
 
-      const message = inSessions
-        ? null
-        : snapshot.status === 'loading'
-          ? translate('loading')
-          : snapshot.status === 'error'
-            ? translate('failed')
-            : snapshot.entries.length === 0
-              ? translate(snapshot.total === 0 ? 'empty' : 'noMatch')
-              : null
+      const message = inSessions ? null : emptyMessage(snapshot, translate)
 
       const body =
         message !== null
@@ -1065,72 +1095,33 @@ window.__ModuleLoader__.load({
           : inSessions
             ? snapshot.sessions.map((row, index) => {
                 const tone = sessionTone(sessionStatuses.get(row.sessionId), row.running, row.lastTurnFailed)
-                return React.createElement(
-                  'div',
-                  {
-                    key: row.sessionId,
-                    role: 'option',
-                    'aria-selected': index === snapshot.selected,
-                    style: styles.row(index === snapshot.selected),
-                    onMouseEnter: () => controller.hover(index),
-                    onClick: () => {
-                      controller.select(index)
-                      controller.activate()
-                    },
-                    ref: node => {
-                      itemRefs.current[index] = node
-                    },
-                  },
-                  React.createElement(
-                    'div',
-                    { style: styles.text },
-                    React.createElement(
-                      'div',
-                      { style: styles.title },
-                      tone === undefined
-                        ? null
-                        : React.createElement(SessionStatusMarker, {
-                            tone,
-                            label: translate(SESSION_TONE_LABELS[tone]),
-                          }),
-                      row.title,
-                    ),
-                  ),
-                  row.isCurrent ? React.createElement('span', { style: styles.badge }, translate('current')) : null,
-                )
+                return React.createElement(OptionRow, {
+                  key: row.sessionId,
+                  index,
+                  selected: index === snapshot.selected,
+                  controller,
+                  itemRefs,
+                  marker:
+                    tone === undefined
+                      ? null
+                      : React.createElement(SessionStatusMarker, { tone, label: translate(toneLabel(tone)) }),
+                  title: row.title,
+                  badge: row.isCurrent ? translate('current') : null,
+                })
               })
             : snapshot.entries.map((entry, index) =>
-                React.createElement(
-                  'div',
-                  {
-                    key: entry.row.workspaceId,
-                    role: 'option',
-                    'aria-selected': index === snapshot.selected,
-                    style: styles.row(index === snapshot.selected),
-                    onMouseEnter: () => controller.hover(index),
-                    onClick: () => {
-                      controller.select(index)
-                      controller.activate()
-                    },
-                    ref: node => {
-                      itemRefs.current[index] = node
-                    },
-                  },
-                  React.createElement(
-                    'div',
-                    { style: styles.text },
-                    React.createElement(
-                      'div',
-                      { style: styles.title },
-                      highlighted(entry.row.title, entry.title, 'title'),
-                    ),
-                    React.createElement('div', { style: styles.path }, highlighted(entry.row.path, entry.path, 'path')),
-                  ),
-                  entry.row.isCurrent
-                    ? React.createElement('span', { style: styles.badge }, translate('current'))
-                    : null,
-                  React.createElement('span', { style: styles.count }, String(entry.row.sessionCount)),
-                ),
+                React.createElement(OptionRow, {
+                  key: entry.row.workspaceId,
+                  index,
+                  selected: index === snapshot.selected,
+                  controller,
+                  itemRefs,
+                  marker: null,
+                  title: highlighted(entry.row.title, entry.title, 'title'),
+                  detail: highlighted(entry.row.path, entry.path, 'path'),
+                  badge: entry.row.isCurrent ? translate('current') : null,
+                  trailing: React.createElement('span', { style: styles.count }, String(entry.row.sessionCount)),
+                }),
               )
 
       const pagination =
