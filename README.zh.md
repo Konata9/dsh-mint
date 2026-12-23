@@ -32,8 +32,8 @@
 
 面板会显示 Workspace 标题、路径、当前会话所属 Workspace 的 **当前** 徽标，以及列出的会话数量。
 会话行显示会话标题、当前会话的 **当前** 徽标，以及沿用 DSH 状态配色的状态标记：运行中为蓝色旋转
-loading 圆环，等待用户确认或回答为橙色圆点，有未读完成提醒时为绿色圆点，未读且失败时为红色圆点。
-等待确认优先于运行中，运行中优先于完成提醒。
+loading 圆环，等待用户确认或回答为橙色圆点，有未读完成提醒时为绿色圆点，最新一轮失败时为红色圆点。
+失败标记在完成提醒已读后仍然保留，直到之后有新的一轮结束。等待确认优先于运行中，运行中优先于完成提醒。
 
 ## 快捷键
 
@@ -75,9 +75,11 @@ dsh plugin --profile desktop add /path/to/dsh-mint
 - 面板内的 `⌘/Ctrl + Enter` 与 `Enter` 由面板自己处理，不会传到后面的会话输入框，因此不会发送或排队任何内容。
 - “新建 Session”调用 `ctx.uiWorkspace.startSession`，即 DSH 自己的“新会话”；是否出现全新会话取决于该
   Workspace 有没有可复用的空白会话。
+- 红色失败标记跟随 DSH 该 Session 最新一轮完成记录：完成提醒已读后仍保留，之后有新的一轮结束或
+  Host 重启后清除。
 - 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、
-  `ctx.slots`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.3.0-rc.4`；
-  DSH 更新若改动这些 API，插件需要同步调整。
+  `ctx.slots`、`ctx.uiSession.sessionStatus`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh`
+  固定为 `^0.3.0-rc.4`；DSH 更新若改动这些 API，插件需要同步调整。
 - 插件不添加常驻 UI，也不保存任何数据。
 
 ## 兼容性

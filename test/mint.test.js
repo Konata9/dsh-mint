@@ -93,6 +93,21 @@ function createHarness(options = {}) {
   }
   const sessions = { ids: [], byId: options.sessions ?? {}, phase: 'ready', projectionsBySession: {} }
   const sessionStatuses = options.sessionStatuses ?? new Map()
+  const readingState = {
+    items: options.reading ?? {},
+    listeners: new Set(),
+    getSnapshot() {
+      return { items: this.items, ready: true }
+    },
+    subscribe(listener) {
+      this.listeners.add(listener)
+      return () => this.listeners.delete(listener)
+    },
+    set(items) {
+      this.items = items
+      for (const listener of [...this.listeners]) listener()
+    },
+  }
   const listeners = { workspaces: new Set(), sessions: new Set() }
   const opened = []
   const commands = []
@@ -139,6 +154,7 @@ function createHarness(options = {}) {
         },
       },
     },
+    uiSession: { sessionStatus: { reading: { state: readingState } } },
     workspaces: {
       list: {
         getSnapshot: () => workspaces,
@@ -173,6 +189,7 @@ function createHarness(options = {}) {
     workspaces,
     sessions,
     sessionStatuses,
+    readingState,
     listeners,
     opened,
     commands,
@@ -1189,4 +1206,34 @@ test('renders a blue loading spinner while running and colored dots for other se
   assert.equal(css.includes('@keyframes mint-session-spinner-rotate'), true)
   assert.equal(css.includes('prefers-reduced-motion: reduce'), true)
   assert.equal(css.includes('forced-colors: active'), true)
+})
+
+test('shows a failed session red after its completion was read', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
+    sessionStatuses: new Map([['s1', { running: false, completionUnread: false, completionFailed: false }]]),
+    reading: { s1: { failed: true } },
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  assert.equal(harness.controller.getSnapshot().sessions[0].lastTurnFailed, true)
+  assert.equal(harness.readingState.listeners.size, 1)
+
+  let tree = renderPalette(harness)
+  let marker = findAll(tree, 'span').find(node => node.props['data-mint-session-status'] !== undefined)
+  assert.equal(marker.props['data-mint-session-status'], 'failed')
+  assert.equal(marker.props.style.background, 'var(--dsw-alias-state-error-primary)')
+  assert.equal(marker.props.title, 'statusFailed')
+
+  // A later successful turn ends the failure state and leaves a green completion reminder.
+  harness.readingState.set({ s1: { failed: false } })
+  harness.sessionStatuses.set('s1', { running: false, completionUnread: true, completionFailed: false })
+  tree = renderPalette(harness)
+  marker = findAll(tree, 'span').find(node => node.props['data-mint-session-status'] !== undefined)
+  assert.equal(marker.props['data-mint-session-status'], 'completed')
+  assert.equal(marker.props.style.background, 'var(--dsw-alias-state-success-primary)')
+
+  harness.controller.close()
+  assert.equal(harness.readingState.listeners.size, 0)
 })

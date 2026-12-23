@@ -44,8 +44,9 @@ The panel shows the workspace title, its path, a **Current** badge for the works
 is on screen, and the number of listed sessions. Session rows show the session title, a **Current**
 badge for the session on screen, and a status marker in DSH's state palette: a blue spinning
 loader while running, an orange dot while a confirmation or answer is pending, a green dot for an
-unread completion, and a red dot for a failed unread completion. A pending request outranks
-running, which outranks a completion reminder.
+unread completion, and a red dot when the latest turn failed. The red failure marker stays visible
+after the completion has been read, until a later turn ends. A pending request outranks running,
+which outranks a completion reminder.
 
 ## Shortcut
 
@@ -97,10 +98,12 @@ new combination.
   session input behind it, so they cannot send or queue anything.
 - "New session" calls `ctx.uiWorkspace.startSession`, which is DSH's own New Session; whether a
   fresh session appears depends on the workspace having no reusable blank session.
+- The red failure marker follows DSH's latest completed-turn record for the Session. It stays
+  visible after the completion reminder is read, and is cleared by a later turn or a Host restart.
 - The plugin uses DSH client services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`,
-  `ctx.shortcuts`, `ctx.locale`, `ctx.slots`) and the `shell.overlay` slot. All of them are internal
-  APIs. `engines.dsh` is pinned to `^0.3.0-rc.4`; if a DSH update changes these APIs, the plugin
-  needs the same change.
+  `ctx.shortcuts`, `ctx.locale`, `ctx.slots`, `ctx.uiSession.sessionStatus`) and the
+  `shell.overlay` slot. All of them are internal APIs. `engines.dsh` is pinned to
+  `^0.3.0-rc.4`; if a DSH update changes these APIs, the plugin needs the same change.
 - The plugin adds no permanent UI and stores nothing.
 
 ## Compatibility

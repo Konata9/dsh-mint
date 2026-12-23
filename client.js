@@ -263,11 +263,13 @@ window.__ModuleLoader__.load({
     /**
      * The Session's primary status tone, using DSH's precedence: a pending
      * interaction outranks live activity, which outranks a completion reminder.
+     * A failed latest turn stays red even after its reading reminder is acknowledged.
      */
-    function sessionTone(status, fallbackRunning) {
+    function sessionTone(status, fallbackRunning, lastTurnFailed) {
       if (status !== undefined && status.pendingInteraction !== undefined) return 'attention'
       if ((status?.running ?? fallbackRunning) === true) return 'running'
-      if (status?.completionUnread === true) return status.completionFailed === true ? 'failed' : 'completed'
+      if (lastTurnFailed === true || status?.completionFailed === true) return 'failed'
+      if (status?.completionUnread === true) return 'completed'
       return undefined
     }
 
@@ -345,7 +347,11 @@ window.__ModuleLoader__.load({
       let restoreFocusTo = null
       let stopWorkspaces
       let stopSessions
+      let stopReading
       let outsideHandler
+      // DSH's public status snapshot hides a failed completion once it is read;
+      // the reading record keeps the latest-turn failure visible until the next turn.
+      const readingState = ctx.uiSession?.sessionStatus?.reading?.state
 
       const publish = () => {
         const items = state.view === 'sessions' ? sessionRows : ranked
@@ -395,17 +401,19 @@ window.__ModuleLoader__.load({
       const readSources = () => {
         const workspaces = ctx.workspaces.list.getSnapshot()
         const sessions = ctx.sessions.list.getSnapshot()
+        const reading = readingState === undefined ? undefined : readingState.getSnapshot()
         return {
           workspaces,
           sessions,
           byId: (sessions && sessions.byId) || {},
           archived: new Set((workspaces && workspaces.archivedSessionIds) || []),
           items: (workspaces && workspaces.items) || [],
+          readingItems: (reading && reading.items) || {},
         }
       }
 
       const refresh = () => {
-        const { workspaces, sessions, byId, archived, items } = readSources()
+        const { workspaces, sessions, byId, archived, items, readingItems } = readSources()
         rows = deriveRows(workspaces, sessions)
         ranked = rankRows(rows, state.query)
         let next = { ...state, status: readStatus(workspaces) }
@@ -425,6 +433,7 @@ window.__ModuleLoader__.load({
               title: session.displayTitle || session.title || session.id,
               running: session.running === true,
               isCurrent: session.id === mainSessionId,
+              lastTurnFailed: readingItems[session.id]?.failed === true,
             }))
             sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
             const fitted = fitPage(next.page, sessionRows.length)
@@ -449,24 +458,27 @@ window.__ModuleLoader__.load({
       }
 
       const watch = () => {
-        const stop = (source, listener) => {
+        const stop = (source, listener, name) => {
           try {
             const off = source.subscribe(listener)
             return typeof off === 'function' ? off : () => {}
           } catch (error) {
-            console.warn('[mint] workspace list subscription failed:', error)
+            console.warn(`[mint] ${name} subscription failed:`, error)
             return () => {}
           }
         }
-        stopWorkspaces = stop(ctx.workspaces.list, refresh)
-        stopSessions = stop(ctx.sessions.list, refresh)
+        stopWorkspaces = stop(ctx.workspaces.list, refresh, 'workspace list')
+        stopSessions = stop(ctx.sessions.list, refresh, 'session list')
+        if (readingState !== undefined) stopReading = stop(readingState, refresh, 'session reading state')
       }
 
       const unwatch = () => {
         if (stopWorkspaces) stopWorkspaces()
         if (stopSessions) stopSessions()
+        if (stopReading) stopReading()
         stopWorkspaces = undefined
         stopSessions = undefined
+        stopReading = undefined
       }
 
       const attachOutside = () => {
@@ -1052,7 +1064,7 @@ window.__ModuleLoader__.load({
           ? React.createElement('div', { style: styles.message }, message)
           : inSessions
             ? snapshot.sessions.map((row, index) => {
-                const tone = sessionTone(sessionStatuses.get(row.sessionId), row.running)
+                const tone = sessionTone(sessionStatuses.get(row.sessionId), row.running, row.lastTurnFailed)
                 return React.createElement(
                   'div',
                   {
@@ -1176,7 +1188,16 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['locale', 'shortcuts', 'slots', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession.sessionStatus'],
+      inject: [
+        'locale',
+        'shortcuts',
+        'slots',
+        'sessions',
+        'workspaces',
+        'uiWorkspace',
+        'uiSession',
+        'uiSession.sessionStatus',
+      ],
       apply(ctx) {
         const t = ctx.locale.bind(namespace)
         const controller = createPaletteController(ctx)
