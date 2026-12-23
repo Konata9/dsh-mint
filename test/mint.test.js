@@ -92,6 +92,7 @@ function createHarness(options = {}) {
     error: null,
   }
   const sessions = { ids: [], byId: options.sessions ?? {}, phase: 'ready', projectionsBySession: {} }
+  const sessionStatuses = options.sessionStatuses ?? new Map()
   const listeners = { workspaces: new Set(), sessions: new Set() }
   const opened = []
   const commands = []
@@ -171,6 +172,7 @@ function createHarness(options = {}) {
     newSessionKeys: injected.newSessionKeys,
     workspaces,
     sessions,
+    sessionStatuses,
     listeners,
     opened,
     commands,
@@ -182,6 +184,7 @@ const ids = controller => controller.getSnapshot().entries.map(entry => entry.ro
 const sessionIds = controller => controller.getSnapshot().sessions.map(row => row.sessionId)
 
 test('registers one Desktop-only Alt+M command that toggles the panel', () => {
+  assert.equal(plugin.inject.includes('uiSession.sessionStatus'), true)
   const { commands, controller, registrations } = createHarness({
     items: [workspace('w1', 'mint', '/repo/mint', ['s1'])],
     sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
@@ -672,7 +675,12 @@ function textOf(node) {
 /** Render the registered component from the controller's current snapshot. */
 function renderPalette(harness) {
   const injected = harness.registrations[0].options.inject()
-  return renderTree(harness.registrations[0].component(injected))
+  return renderTree(
+    harness.registrations[0].component({
+      ...injected,
+      useSessionStatus: selector => selector(harness.sessionStatuses),
+    }),
+  )
 }
 
 test('renders the workspace view with the filter input and no new session button', () => {
@@ -1090,4 +1098,95 @@ test('uses a responsive 60vw card width and tighter corners', () => {
   const sessionOption = findAll(tree, 'div').find(node => node.props.role === 'option')
   assert.equal(sessionOption.props.style.borderRadius, 'var(--dsw-radius-xs)')
   assert.equal(findAll(tree, 'button')[0].props.style.borderRadius, 'var(--dsw-radius-xs)')
+})
+
+test('renders a blue loading spinner while running and colored dots for other session statuses', () => {
+  const sessionIdList = Array.from({ length: 6 }, (_, index) => `s${index + 1}`)
+  const sessions = {}
+  for (let number = 1; number <= 6; number += 1) {
+    sessions[`s${number}`] = session(
+      `s${number}`,
+      at('2026-01-01T00:00:00.000Z') + number * 1000,
+      number === 1 ? { running: true } : {},
+    )
+  }
+  const sessionStatuses = new Map([
+    ['s6', { running: true, completionUnread: true, completionFailed: false }],
+    [
+      's5',
+      {
+        running: true,
+        pendingInteraction: { kind: 'approval' },
+        completionUnread: false,
+        completionFailed: false,
+      },
+    ],
+    ['s4', { running: false, completionUnread: true, completionFailed: false }],
+    ['s3', { running: false, completionUnread: true, completionFailed: true }],
+    ['s2', { running: false, completionUnread: false, completionFailed: false }],
+  ])
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', sessionIdList)],
+    sessions,
+    sessionStatuses,
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  const tree = renderPalette(harness)
+
+  const rows = findAll(tree, 'div').filter(node => node.props.role === 'option')
+  assert.equal(rows.length, 6)
+  const toneOf = row => {
+    const marker = findAll(row, 'span').find(node => node.props['data-mint-session-status'] !== undefined)
+    return marker === undefined ? undefined : marker.props['data-mint-session-status']
+  }
+  // Order: s6, s5, s4, s3, s2, s1. Pending outranks running; running outranks unread completion.
+  assert.deepEqual(rows.map(toneOf), ['running', 'attention', 'completed', 'failed', undefined, 'running'])
+
+  const markers = findAll(tree, 'span').filter(node => node.props['data-mint-session-status'] !== undefined)
+  assert.equal(markers.length, 5)
+  const colors = {
+    running: 'var(--dsw-alias-state-business-primary)',
+    attention: 'var(--dsw-alias-state-warn-primary)',
+    completed: 'var(--dsw-alias-state-success-primary)',
+    failed: 'var(--dsw-alias-state-error-primary)',
+  }
+  const solidMarkers = markers.filter(node => node.props['data-mint-session-spinner'] === undefined)
+  const spinners = markers.filter(node => node.props['data-mint-session-spinner'] !== undefined)
+  assert.equal(solidMarkers.length, 3)
+  assert.equal(spinners.length, 2)
+  for (const marker of solidMarkers) {
+    const tone = marker.props['data-mint-session-status']
+    assert.equal(marker.props.style.background, colors[tone])
+    const label = tone === 'failed' ? 'statusFailed' : tone
+    assert.equal(marker.props.title, label)
+    assert.equal(marker.props['aria-label'], label)
+    assert.equal(marker.props.role, 'img')
+  }
+  for (const spinner of spinners) {
+    assert.equal(spinner.props.style.color, colors.running)
+    assert.equal(spinner.props.role, 'img')
+    assert.equal(spinner.props.title, 'running')
+    assert.equal(spinner.props['aria-label'], 'running')
+    const track = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-track'] !== undefined)
+    const rotor = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-rotor'] !== undefined)
+    const clips = findAll(spinner, 'span').filter(node => node.props['data-mint-session-spinner-clip'] !== undefined)
+    assert.notEqual(track, undefined)
+    assert.notEqual(rotor, undefined)
+    assert.deepEqual(
+      clips.map(node => node.props['data-mint-session-spinner-clip']),
+      ['left', 'right'],
+    )
+    assert.equal(
+      findAll(spinner, 'span').filter(node => node.props['data-mint-session-spinner-arc'] !== undefined).length,
+      2,
+    )
+  }
+
+  const style = findAll(tree, 'style')[0]
+  assert.notEqual(style, undefined)
+  const css = textOf(style)
+  assert.equal(css.includes('@keyframes mint-session-spinner-rotate'), true)
+  assert.equal(css.includes('prefers-reduced-motion: reduce'), true)
+  assert.equal(css.includes('forced-colors: active'), true)
 })

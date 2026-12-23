@@ -41,8 +41,11 @@ panel in DSH's floating overlay layer.
   visible and usable. Clicking outside the card closes it.
 
 The panel shows the workspace title, its path, a **Current** badge for the workspace whose session
-is on screen, and the number of listed sessions. Session rows show the session title, a brand dot
-for a running session, and a **Current** badge for the session on screen.
+is on screen, and the number of listed sessions. Session rows show the session title, a **Current**
+badge for the session on screen, and a status marker in DSH's state palette: a blue spinning
+loader while running, an orange dot while a confirmation or answer is pending, a green dot for an
+unread completion, and a red dot for a failed unread completion. A pending request outranks
+running, which outranks a completion reminder.
 
 ## Shortcut
 

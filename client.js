@@ -22,6 +22,92 @@ window.__ModuleLoader__.load({
     const NEW_SESSION_BINDING = { code: 'Enter', modifiers: ['primary'] }
     const MOUSE_ENTER_SUPPRESS_MS = 200
     const PAGE_SIZE = 9
+    const SPINNER_EDGE = 14
+    const SESSION_TONE_COLORS = {
+      running: 'var(--dsw-alias-state-business-primary)',
+      attention: 'var(--dsw-alias-state-warn-primary)',
+      completed: 'var(--dsw-alias-state-success-primary)',
+      failed: 'var(--dsw-alias-state-error-primary)',
+    }
+    const SESSION_TONE_LABELS = {
+      running: 'running',
+      attention: 'attention',
+      completed: 'completed',
+      failed: 'statusFailed',
+    }
+    const SPINNER_CSS = `
+      [data-mint-session-spinner-track],
+      [data-mint-session-spinner-arc] {
+        position: absolute;
+        box-sizing: border-box;
+        border: var(--mint-spinner-stroke) solid currentColor;
+        border-radius: 50%;
+      }
+      [data-mint-session-spinner-track] {
+        inset: var(--mint-spinner-inset);
+        opacity: 0.25;
+      }
+      [data-mint-session-spinner-rotor] {
+        position: absolute;
+        inset: 0;
+        animation: mint-session-spinner-rotate 1.5s linear infinite;
+        will-change: transform;
+      }
+      [data-mint-session-spinner-clip] {
+        position: absolute;
+        top: 0;
+        width: 50%;
+        height: 100%;
+        overflow: hidden;
+      }
+      [data-mint-session-spinner-clip='left'] { left: 0; }
+      [data-mint-session-spinner-clip='right'] { right: 0; }
+      [data-mint-session-spinner-arc] {
+        top: var(--mint-spinner-inset);
+        width: calc(200% - 2 * var(--mint-spinner-inset));
+        height: calc(200% - 2 * var(--mint-spinner-inset));
+        forced-color-adjust: none;
+        will-change: transform;
+      }
+      [data-mint-session-spinner-clip='left'] [data-mint-session-spinner-arc] {
+        left: var(--mint-spinner-inset);
+        border-color: currentColor transparent transparent currentColor;
+        transform: rotate(81deg);
+        animation: mint-session-spinner-breathe-left 1.5s ease-in-out infinite;
+      }
+      [data-mint-session-spinner-clip='right'] [data-mint-session-spinner-arc] {
+        right: var(--mint-spinner-inset);
+        border-color: currentColor currentColor transparent transparent;
+        transform: rotate(-81deg);
+        animation: mint-session-spinner-breathe-right 1.5s ease-in-out infinite;
+      }
+      @keyframes mint-session-spinner-rotate {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes mint-session-spinner-breathe-left {
+        0%, 100% { transform: rotate(99deg); }
+        50% { transform: rotate(62.5deg); }
+      }
+      @keyframes mint-session-spinner-breathe-right {
+        0%, 100% { transform: rotate(-99deg); }
+        50% { transform: rotate(-62.5deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        [data-mint-session-spinner-rotor],
+        [data-mint-session-spinner-arc] {
+          animation: none;
+          will-change: auto;
+        }
+      }
+      @media (forced-colors: active) {
+        [data-mint-session-spinner-clip='left'] [data-mint-session-spinner-arc] {
+          border-color: CanvasText transparent transparent CanvasText;
+        }
+        [data-mint-session-spinner-clip='right'] [data-mint-session-spinner-arc] {
+          border-color: CanvasText CanvasText transparent transparent;
+        }
+      }
+    `
 
     const dictionaries = {
       en: {
@@ -37,6 +123,9 @@ window.__ModuleLoader__.load({
         newSessionHint: '{keys} + Enter  New session',
         backHint: 'Esc  Back',
         running: 'Running',
+        attention: 'Needs your confirmation',
+        completed: 'Completed',
+        statusFailed: 'Failed',
         pagination: '{current} / {total} (Total {totalItems})',
       },
       zh: {
@@ -52,6 +141,9 @@ window.__ModuleLoader__.load({
         newSessionHint: '{keys} + Enter 新建 Session',
         backHint: 'Esc 返回',
         running: '运行中',
+        attention: '需要你确认',
+        completed: '已完成',
+        statusFailed: '失败',
         pagination: '{current} / {total} (共 {totalItems} 条)',
       },
     }
@@ -166,6 +258,17 @@ window.__ModuleLoader__.load({
       }
       sessions.sort((left, right) => right.updatedAt - left.updatedAt)
       return sessions
+    }
+
+    /**
+     * The Session's primary status tone, using DSH's precedence: a pending
+     * interaction outranks live activity, which outranks a completion reminder.
+     */
+    function sessionTone(status, fallbackRunning) {
+      if (status !== undefined && status.pendingInteraction !== undefined) return 'attention'
+      if ((status?.running ?? fallbackRunning) === true) return 'running'
+      if (status?.completionUnread === true) return status.completionFailed === true ? 'failed' : 'completed'
+      return undefined
     }
 
     /** Project the Workspace and Session snapshots into the panel's first-level rows. */
@@ -675,8 +778,17 @@ window.__ModuleLoader__.load({
         height: 6,
         marginRight: 6,
         borderRadius: '50%',
-        background: 'var(--dsw-alias-brand-primary)',
         verticalAlign: 'middle',
+      },
+      spinner: {
+        display: 'inline-block',
+        position: 'relative',
+        flex: 'none',
+        width: SPINNER_EDGE,
+        height: SPINNER_EDGE,
+        marginRight: 6,
+        verticalAlign: 'middle',
+        color: SESSION_TONE_COLORS.running,
       },
       badge: {
         flex: '0 0 auto',
@@ -726,6 +838,52 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** The blue running loader, with DSH StateDot's rotating ring and breathing arc. */
+    function SessionSpinner({ label }) {
+      return React.createElement(
+        'span',
+        {
+          style: {
+            ...styles.spinner,
+            '--mint-spinner-stroke': `${SPINNER_EDGE / 12}px`,
+            '--mint-spinner-inset': `${SPINNER_EDGE / 16}px`,
+          },
+          role: 'img',
+          'aria-label': label,
+          title: label,
+          'data-mint-session-status': 'running',
+          'data-mint-session-spinner': '',
+        },
+        React.createElement('span', { 'data-mint-session-spinner-track': '' }),
+        React.createElement(
+          'span',
+          { 'data-mint-session-spinner-rotor': '' },
+          React.createElement(
+            'span',
+            { 'data-mint-session-spinner-clip': 'left' },
+            React.createElement('span', { 'data-mint-session-spinner-arc': '' }),
+          ),
+          React.createElement(
+            'span',
+            { 'data-mint-session-spinner-clip': 'right' },
+            React.createElement('span', { 'data-mint-session-spinner-arc': '' }),
+          ),
+        ),
+      )
+    }
+
+    /** One Session's primary status: a DSH-style loader for running, a colored dot otherwise. */
+    function SessionStatusMarker({ tone, label }) {
+      if (tone === 'running') return React.createElement(SessionSpinner, { label })
+      return React.createElement('span', {
+        style: { ...styles.dot, background: SESSION_TONE_COLORS[tone] },
+        title: label,
+        role: 'img',
+        'aria-label': label,
+        'data-mint-session-status': tone,
+      })
+    }
+
     /** Text with the matched characters wrapped, so a hit is visible in the row. */
     function highlighted(text, indices, key) {
       if (indices.length === 0) return text
@@ -769,8 +927,9 @@ window.__ModuleLoader__.load({
       return snapshot
     }
 
-    function MintPalette({ controller, translate, newSessionKeys }) {
+    function MintPalette({ controller, translate, newSessionKeys, useSessionStatus }) {
       const snapshot = useController(controller)
+      const sessionStatuses = useSessionStatus(statuses => statuses)
       const cardRef = React.useRef(null)
       const inputRef = React.useRef(null)
       const itemRefs = React.useRef([])
@@ -892,8 +1051,9 @@ window.__ModuleLoader__.load({
         message !== null
           ? React.createElement('div', { style: styles.message }, message)
           : inSessions
-            ? snapshot.sessions.map((row, index) =>
-                React.createElement(
+            ? snapshot.sessions.map((row, index) => {
+                const tone = sessionTone(sessionStatuses.get(row.sessionId), row.running)
+                return React.createElement(
                   'div',
                   {
                     key: row.sessionId,
@@ -915,15 +1075,18 @@ window.__ModuleLoader__.load({
                     React.createElement(
                       'div',
                       { style: styles.title },
-                      row.running
-                        ? React.createElement('span', { style: styles.dot, title: translate('running') })
-                        : null,
+                      tone === undefined
+                        ? null
+                        : React.createElement(SessionStatusMarker, {
+                            tone,
+                            label: translate(SESSION_TONE_LABELS[tone]),
+                          }),
                       row.title,
                     ),
                   ),
                   row.isCurrent ? React.createElement('span', { style: styles.badge }, translate('current')) : null,
-                ),
-              )
+                )
+              })
             : snapshot.entries.map((entry, index) =>
                 React.createElement(
                   'div',
@@ -982,6 +1145,7 @@ window.__ModuleLoader__.load({
           style: styles.card,
           onKeyDown,
         },
+        React.createElement('style', null, SPINNER_CSS),
         head,
         React.createElement('div', { role: 'listbox', style: styles.list }, body),
         pagination,
@@ -1012,7 +1176,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['locale', 'shortcuts', 'slots', 'sessions', 'workspaces', 'uiWorkspace'],
+      inject: ['locale', 'shortcuts', 'slots', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession.sessionStatus'],
       apply(ctx) {
         const t = ctx.locale.bind(namespace)
         const controller = createPaletteController(ctx)
