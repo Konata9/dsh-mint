@@ -6,6 +6,12 @@ a session.
 
 [中文](README.zh.md) · MIT · DSH `0.3.x`
 
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to index this repository and show its plugin information on that site.
+
+The Desktop app is the primary target: the default `Opt/Alt + M` binding only applies there.
+
 ## Features
 
 The plugin registers one command, **Switch workspace** (`⌥M` / `Alt+M` by default), and one small
@@ -71,10 +77,32 @@ the character when the command runs.
 
 ## Install
 
+This plugin is built for the Desktop app first. In a browser (`dsh web`) it installs and works, but DSH
+rejects an Alt-only combination there, so the command ships unbound and `Alt+M` cannot be bound in a
+browser either; bind another combination in **Settings → General → Edit shortcuts**.
+
+From npm (Desktop app, recommended):
+
+```sh
+dsh plugin --profile desktop add @konata9/dsh-mint
+```
+
+From GitHub (no build steps and no build approval needed):
+
+```sh
+dsh plugin --profile desktop add github:Konata9/dsh-mint
+```
+
 From a local directory:
 
 ```sh
 dsh plugin --profile desktop add /path/to/dsh-mint
+```
+
+From npm for a browser (`dsh web`):
+
+```sh
+dsh plugin --profile web add @konata9/dsh-mint
 ```
 
 You can also paste the package name, Git URL or local directory into **Plugins → Add plugin** in
@@ -84,6 +112,16 @@ Desktop.
 
 Open **Settings → General → Edit shortcuts** (or `⌘/Ctrl+/`), find **Switch workspace**, and record a
 new combination.
+
+## Permissions and data
+
+- No network access, no telemetry, and no external services: the plugin only reads DSH's own client
+  services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.locale`,
+  `ctx.slots`, `ctx.uiSession.sessionStatus`) and renders one panel in the `shell.overlay` slot.
+- It stores nothing: no local storage, no session storage, and no plugin configuration.
+- Entering a workspace or a session, and **New session**, call DSH's own workspace and session APIs, so
+  they switch the session on screen or start DSH's New Session in that workspace.
+- Requires DeepSeek Harness 0.3.x (`engines.dsh: ^0.3.0-rc.4`).
 
 ## Limits
 

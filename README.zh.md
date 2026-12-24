@@ -5,6 +5,10 @@
 
 [English](README.md) · MIT · DSH `0.3.x`
 
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+本插件优先适配 Desktop 应用，`Opt/Alt + M` 默认键位只在 Desktop 生效。
+
 ## 功能
 
 插件只注册一个命令 **切换 Workspace**（默认 `⌥M` / `Alt+M`），以及浮层里的一个小面板。
@@ -54,10 +58,31 @@ Linux 桌面端经由页面派发，命令触发时由 DSH 自身的派发逻辑
 
 ## 安装
 
+本插件优先适配 Desktop 应用。浏览器（`dsh web`）下可以正常安装使用，但 DSH 在 Web 端不接受仅 Alt 的组合，
+所以命令默认无绑定，在浏览器里也无法绑定到 `Alt+M`，需要在 **设置 → 通用 → 编辑快捷键** 中换一个组合键。
+
+从 npm 安装（Desktop 应用，推荐）：
+
+```sh
+dsh plugin --profile desktop add @konata9/dsh-mint
+```
+
+从 GitHub 安装（无构建步骤，无需构建授权）：
+
+```sh
+dsh plugin --profile desktop add github:Konata9/dsh-mint
+```
+
 从本地目录安装：
 
 ```sh
 dsh plugin --profile desktop add /path/to/dsh-mint
+```
+
+从 npm 安装到浏览器（`dsh web`）：
+
+```sh
+dsh plugin --profile web add @konata9/dsh-mint
 ```
 
 也可以在桌面端的 **Plugins → Add plugin** 里粘贴包名、Git 地址或本地目录。
@@ -65,6 +90,16 @@ dsh plugin --profile desktop add /path/to/dsh-mint
 ## 改键
 
 打开 **设置 → 通用 → 编辑快捷键**（或 `⌘/Ctrl+/`），找到 **切换 Workspace**，录制新的组合键。
+
+## 权限与数据
+
+- 不联网、无遥测、不依赖外部服务：插件只读取 DSH 自身的客户端服务（`ctx.workspaces`、`ctx.sessions`、
+  `ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`、`ctx.uiSession.sessionStatus`），
+  并在 `shell.overlay` 槽位里渲染一个面板。
+- 不保存任何数据：不使用 localStorage、sessionStorage，也没有插件配置项。
+- 进入 Workspace 或会话、以及「新建 Session」都调用 DSH 自身的 Workspace 与会话接口，因此会切换当前会话，
+  或在该 Workspace 启动 DSH 自己的“新会话”。
+- 需要 DeepSeek Harness 0.3.x（`engines.dsh: ^0.3.0-rc.4`）。
 
 ## 限制
 
