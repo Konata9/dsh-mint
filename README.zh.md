@@ -2,7 +2,7 @@
 
 按 **Opt/Alt + M** 打开一个精简的 Spotlight 风格面板，在 DeepSeek Harness 的 **Workspace** 之间切换。输入即可过滤，方向键移动，回车进入 Workspace 并挑选会话。
 
-[English](README.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.3.x`
+[English](README.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.4.x`
 
 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
@@ -93,7 +93,7 @@ dsh plugin --profile web add @konata9/dsh-mint
 - 不联网、无遥测、不依赖外部服务：插件只读取 DSH 自身的客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`、`ctx.uiSession.sessionStatus`），并在 `shell.overlay` 槽位里渲染一个面板。
 - 不保存任何数据：不使用 localStorage、sessionStorage，也没有插件配置项。
 - 进入 Workspace 或会话、以及「新建 Session」都调用 DSH 自身的 Workspace 与会话接口，因此会切换当前会话，或在该 Workspace 启动 DSH 自己的“新会话”。
-- 需要 DeepSeek Harness 0.3.x（`engines.dsh: ^0.3.0-rc.4`）。
+- 需要 DeepSeek Harness 0.4.x（`engines.dsh: ^0.4.0-rc.1`）。
 
 ## 已知限制
 
@@ -103,12 +103,12 @@ dsh plugin --profile web add @konata9/dsh-mint
 - 面板内的 `⌘/Ctrl + Enter` 与 `Enter` 由面板自己处理，不会传到后面的会话输入框，因此不会发送或排队任何内容。
 - “新建 Session”调用 `ctx.uiWorkspace.startSession`，即 DSH 自己的“新会话”；是否出现全新会话取决于该 Workspace 有没有可复用的空白会话。
 - 红色失败标记跟随 DSH 该 Session 最新一轮完成记录：完成提醒已读后仍保留，之后有新的一轮结束或 Host 重启后清除。
-- 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`、`ctx.uiSession.sessionStatus`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.3.0-rc.4`；DSH 更新若改动这些 API，插件需要同步调整。
+- 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`、`ctx.uiSession.sessionStatus`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.4.0-rc.1`；DSH 更新若改动这些 API，插件需要同步调整。
 - 插件不添加常驻 UI，也不保存任何数据。
 
 ## 兼容性
 
-面向 DeepSeek Harness `0.3.x`。API 用法对照 DeepSeek Harness Desktop `0.3.0-rc.4` 源码核对；测试使用桩实现，不驱动真实桌面窗口。截图取自 Desktop 应用。
+面向 DeepSeek Harness `0.4.x`。API 用法对照 DeepSeek Harness Desktop `0.4.0-rc.1` 源码核对；测试使用桩实现，不驱动真实桌面窗口。截图取自 Desktop 应用。
 
 ## 开发
 

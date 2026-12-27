@@ -44,6 +44,17 @@ globalThis.document = {
 await import(pathToFileURL(new URL('../client.js', import.meta.url).pathname).href)
 const plugin = captured.factory(() => fakeReact)
 
+assert.deepEqual(plugin.inject, [
+  'locale',
+  'shortcuts',
+  'slots',
+  'sessions',
+  'workspaces',
+  'uiWorkspace',
+  'uiSession',
+  'uiSession:sessionStatus',
+])
+
 beforeEach(() => {
   documentListeners.clear()
   globalThis.document.activeElement = null

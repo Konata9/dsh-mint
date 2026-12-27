@@ -2,7 +2,7 @@
 
 Switch between DeepSeek Harness **workspaces** from a small Spotlight-style panel. Press **Opt/Alt + M**, type to filter, move with the arrow keys, and press Enter to enter a workspace and pick a session.
 
-[中文](README.zh.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.3.x`
+[中文](README.zh.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.4.x`
 
 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
@@ -95,7 +95,7 @@ Open **Settings → General → Edit shortcuts** (or `⌘/Ctrl+/`), find **Switc
 - No network access, no telemetry, and no external services: the plugin only reads DSH's own client services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.locale`, `ctx.slots`, `ctx.uiSession.sessionStatus`) and renders one panel in the `shell.overlay` slot.
 - It stores nothing: no local storage, no session storage, and no plugin configuration.
 - Entering a workspace or a session, and **New session**, call DSH's own workspace and session APIs, so they switch the session on screen or start DSH's New Session in that workspace.
-- Requires DeepSeek Harness 0.3.x (`engines.dsh: ^0.3.0-rc.4`).
+- Requires DeepSeek Harness 0.4.x (`engines.dsh: ^0.4.0-rc.1`).
 
 ## Known limitations
 
@@ -105,12 +105,12 @@ Open **Settings → General → Edit shortcuts** (or `⌘/Ctrl+/`), find **Switc
 - `⌘/Ctrl + Enter` and `Enter` in the panel are handled by the panel itself and never reach the session input behind it, so they cannot send or queue anything.
 - "New session" calls `ctx.uiWorkspace.startSession`, which is DSH's own New Session; whether a fresh session appears depends on the workspace having no reusable blank session.
 - The red failure marker follows DSH's latest completed-turn record for the Session. It stays visible after the completion reminder is read, and is cleared by a later turn or a Host restart.
-- The plugin uses DSH client services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.locale`, `ctx.slots`, `ctx.uiSession.sessionStatus`) and the `shell.overlay` slot. All of them are internal APIs. `engines.dsh` is pinned to `^0.3.0-rc.4`; if a DSH update changes these APIs, the plugin needs the same change.
+- The plugin uses DSH client services (`ctx.workspaces`, `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.locale`, `ctx.slots`, `ctx.uiSession.sessionStatus`) and the `shell.overlay` slot. All of them are internal APIs. `engines.dsh` is pinned to `^0.4.0-rc.1`; if a DSH update changes these APIs, the plugin needs the same change.
 - The plugin adds no permanent UI and stores nothing.
 
 ## Compatibility
 
-Built for DeepSeek Harness `0.3.x`. The API usage was checked against the DeepSeek Harness Desktop `0.3.0-rc.4` sources; the tests use stubs and do not drive a real desktop window. The screenshots were taken in the Desktop app.
+Built for DeepSeek Harness `0.4.x`. The API usage was checked against the DeepSeek Harness Desktop `0.4.0-rc.1` sources; the tests use stubs and do not drive a real desktop window. The screenshots were taken in the Desktop app.
 
 ## Development
 

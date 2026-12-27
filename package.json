@@ -1,6 +1,6 @@
 {
   "name": "@konata9/dsh-mint",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Switch DeepSeek Harness workspaces from a small Spotlight-style panel opened with Opt/Alt + M.",
   "license": "MIT",
   "author": "Konata9",
@@ -24,7 +24,7 @@
   "type": "module",
   "main": "index.js",
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
