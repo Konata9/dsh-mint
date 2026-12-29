@@ -1,5 +1,9 @@
 # @konata9/dsh-mint
 
+[![npm version](https://img.shields.io/npm/v/@konata9/dsh-mint)](https://www.npmjs.com/package/@konata9/dsh-mint)
+[![npm downloads](https://img.shields.io/npm/dm/@konata9/dsh-mint)](https://www.npmjs.com/package/@konata9/dsh-mint)
+[![license](https://img.shields.io/npm/l/@konata9/dsh-mint)](./LICENSE)
+
 按 **Opt/Alt + M** 打开一个精简的 Spotlight 风格面板，在 DeepSeek Harness 的 **Workspace** 之间切换。输入即可过滤，方向键移动，回车进入 Workspace 并挑选会话。
 
 [English](README.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.4.x`
@@ -26,7 +30,7 @@ _Session 列表：`Enter` 打开所选会话，`⌘/Ctrl + Enter` 或 **新建 S
 
 插件只注册一个命令 **切换 Workspace**（默认 `⌥M` / `Alt+M`），以及浮层里的一个小面板。
 
-- **输入即过滤。** 按 Workspace 的标题与路径匹配（不区分大小写），以空白分隔的每个 token 都必须作为子串命中，分散的字母不会匹配。标题前缀 > 标题子串 > 路径子串，命中的字符会在行内高亮。
+- **输入即过滤。** 按 Workspace 的标题与路径匹配（不区分大小写），以空白分隔的每个 token 都必须作为子串命中，分散的字母不会匹配。每个 token 计分：标题前缀 100 分、标题子串 80 分、路径子串 60 分；多个 token 的分数相加，分数相同则最近更新的排在前面。命中的字符会在行内高亮。
 - **最近优先。** 查询为空时按各 Workspace 最近更新的会话排序；没有会话的 Workspace 退回到它的创建时间。
 - **每页 9 条。** Workspace 与 Session 列表每页最多显示 9 行，底部显示分页信息，例如 `1 / 3 (共 24 条)`（English: `1 / 3 (Total 24)`）。按 `←` / `→` 切到上一页 / 下一页；到头不循环，翻页后选中新页第一条。修改查询词会回到第 1 页；从 Session 列表按 `Esc` 返回时仍停留在原 Workspace 所在的那一页。
 - **回车或点击进入该 Workspace。**
@@ -34,10 +38,11 @@ _Session 列表：`Enter` 打开所选会话，`⌘/Ctrl + Enter` 或 **新建 S
   - **有 Session** 的 Workspace：切换为 **Session 列表**，每个会话一行、最近的在前；顶部带 **「新建 Session」按钮** 和 `⌘/Ctrl + Enter` 提示。`Enter` 或点击打开所选会话；`⌘/Ctrl + Enter`（或点按钮）在该 Workspace 新建会话；`Esc` 返回 Workspace 列表，查询词与选中项保留。
 - **“新建 Session”即 DSH 的“新会话”**：优先复用该 Workspace 可复用的空白会话（保留未发送草稿），没有时才新建。
 - **按 DSH 的可见性规则**：Workspace 下列出的是 DSH 自己会显示在那里的会话——未归档、不是 `subagent` 或 `side` 会话、也不是临时的空白会话；Workspace 行右侧的数字就是同一口径的数量。会话全部归档、只有空白或 side 会话的 Workspace 视为“没有 Session”。
-- **键盘优先。** `↑` / `↓` 在当前页内移动选中项（不循环），`←` / `→` 翻页，回车切换，Esc 关闭。键盘移动后 200ms 内，鼠标划过列表不会抢走选中项。
+- **键盘优先。** `↑` / `↓` 在当前页内移动选中项（不循环），`←` / `→` 翻页，回车或点击激活选中项。`Esc` 在 Workspace 列表关闭面板、在 Session 列表返回上一级；面板打开时再按一次 `Opt/Alt + M` 也会关闭。键盘移动后 200ms 内，鼠标划过列表不会抢走选中项。
+- **每次打开都是新列表。** 打开面板时回到 Workspace 列表，查询词为空、选中第一行；查询词、页码与选中项不会保留到下一次打开。
 - **没有遮罩层。** 面板只是窗口上方的一张卡片，窗口其余部分保持可见可用；点击卡片外部即可关闭。
 
-**当前** 徽标标记当前会话所属的 Workspace，在 Session 列表里标记当前会话。会话行显示沿用 DSH 状态配色的状态标记：运行中为蓝色旋转 loading 圆环，等待用户确认或回答为橙色圆点，有未读完成提醒时为绿色圆点，最新一轮失败时为红色圆点。等待确认优先于运行中，运行中优先于完成提醒；失败标记在完成提醒已读后仍然保留，直到之后有新的一轮结束。
+**当前** 徽标标记当前会话所属的 Workspace，在 Session 列表里标记当前会话。会话行显示沿用 DSH 状态配色的状态标记：运行中为蓝色旋转 loading 圆环，等待用户确认或回答为橙色圆点，有未读完成提醒时为绿色圆点，最新一轮失败时为红色圆点。状态优先级从高到低为：等待用户确认或回答、运行中、最新一轮失败、未读完成提醒；失败标记在完成提醒已读后仍然保留，直到之后有新的一轮结束。
 
 ## 快捷键
 
@@ -84,7 +89,7 @@ dsh plugin --profile web add @konata9/dsh-mint
 
 也可以在桌面端的 **Plugins → Add plugin** 里粘贴包名、Git 地址或本地目录。版本信息见 [npm 包页面](https://www.npmjs.com/package/@konata9/dsh-mint)。
 
-## 改键
+## 修改快捷键
 
 打开 **设置 → 通用 → 编辑快捷键**（或 `⌘/Ctrl+/`），找到 **切换 Workspace**，录制新的组合键。
 

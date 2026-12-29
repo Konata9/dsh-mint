@@ -1,5 +1,9 @@
 # @konata9/dsh-mint
 
+[![npm version](https://img.shields.io/npm/v/@konata9/dsh-mint)](https://www.npmjs.com/package/@konata9/dsh-mint)
+[![npm downloads](https://img.shields.io/npm/dm/@konata9/dsh-mint)](https://www.npmjs.com/package/@konata9/dsh-mint)
+[![license](https://img.shields.io/npm/l/@konata9/dsh-mint)](./LICENSE)
+
 Switch between DeepSeek Harness **workspaces** from a small Spotlight-style panel. Press **Opt/Alt + M**, type to filter, move with the arrow keys, and press Enter to enter a workspace and pick a session.
 
 [中文](README.zh.md) · [npm](https://www.npmjs.com/package/@konata9/dsh-mint) · [GitHub](https://github.com/Konata9/dsh-mint) · MIT · DSH `0.4.x`
@@ -28,7 +32,7 @@ _The session list: `Enter` opens the selected session, `⌘/Ctrl + Enter` or **N
 
 The plugin registers one command, **Switch workspace** (`⌥M` / `Alt+M` by default), and one small panel in DSH's floating overlay layer.
 
-- **Filter as you type.** Workspaces are matched against their title and their path, case insensitively. Every whitespace-separated token has to match as a substring, so scattered letters never match. A title prefix beats a title substring, which beats a path substring; matched characters are highlighted in the row.
+- **Filter as you type.** Workspaces are matched against their title and their path, case insensitively. Every whitespace-separated token has to match as a substring, so scattered letters never match. Each token scores 100 for a title prefix, 80 for a title substring, and 60 for a path substring; the scores are added, and ties go to the most recently updated workspace. Matched characters are highlighted in the row.
 - **Recency first.** With an empty query the workspaces are listed by their most recently updated session; a workspace without sessions falls back to its creation date.
 - **Nine rows per page.** Both lists show at most nine rows with pagination at the bottom, for example `1 / 3 (Total 24)` (Chinese: `1 / 3 (共 24 条)`). `←` / `→` switch pages. The ends do not wrap, a page change selects its first row, editing the query returns to page one, and `Esc` from a session list returns to the page that held the workspace.
 - **Enter or a click enters the workspace.**
@@ -36,10 +40,11 @@ The plugin registers one command, **Switch workspace** (`⌥M` / `Alt+M` by defa
   - A workspace **with sessions** shows its **session list** instead: one row per session, newest first, with a **New session** button and the `⌘/Ctrl + Enter` hint in the header. `Enter` or a click opens the selected session; `⌘/Ctrl + Enter` (or the button) starts a new session in that workspace; `Esc` goes back to the workspace list with the query and the selection kept.
 - **New session means DSH's New Session**: it reuses the workspace's reusable blank session (keeping its unsent draft) and creates a new session only when there is none.
 - **DSH's own visibility rules.** A workspace lists the sessions DSH itself would show there: unarchived, not `subagent` or `side` conversations, and not provisional blank sessions. The number on the right of a workspace row is that same count. A workspace whose sessions are all archived, blank or side conversations counts as "without sessions".
-- **Keyboard first.** `↑` / `↓` move the selection within the current page without wrapping, `←` / `→` switch pages, `Enter` switches, `Escape` closes (or goes back from the session list). A pointer that sweeps over the list cannot steal the selection for 200 ms after a keyboard step.
+- **Keyboard first.** `↑` / `↓` move the selection within the current page without wrapping, `←` / `→` switch pages, and `Enter` or a click activates the selected row. `Escape` closes the panel at the workspace list and goes back from the session list; pressing `Opt/Alt + M` again also closes the panel while it is open. A pointer that sweeps over the list cannot steal the selection for 200 ms after a keyboard step.
+- **A fresh list each time.** Opening the panel starts at the workspace list with an empty query and the first row selected; the query, page and selection are not kept between openings.
 - **No backdrop.** The panel is one card near the top of the window; the rest of the window stays visible and usable. Clicking outside the card closes it.
 
-A **Current** badge marks the workspace whose session is on screen and, in a session list, the session on screen. Session rows show a status marker in DSH's state palette: a blue spinning loader while running, an orange dot while a confirmation or answer is pending, a green dot for an unread completion, and a red dot when the latest turn failed. A pending request outranks running, which outranks a completion reminder; the red failure marker stays visible after the completion has been read, until a later turn ends.
+A **Current** badge marks the workspace whose session is on screen and, in a session list, the session on screen. Session rows show a status marker in DSH's state palette: a blue spinning loader while running, an orange dot while a confirmation or answer is pending, a green dot for an unread completion, and a red dot when the latest turn failed. The precedence from highest to lowest is pending, running, failed, then an unread completion; the red failure marker stays visible after the completion has been read, until a later turn ends.
 
 ## Keyboard shortcut
 
