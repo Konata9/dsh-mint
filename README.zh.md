@@ -103,7 +103,7 @@ dsh plugin --profile web add @konata9/dsh-mint
 - 面板内的 `⌘/Ctrl + Enter` 与 `Enter` 由面板自己处理，不会传到后面的会话输入框，因此不会发送或排队任何内容。
 - “新建 Session”调用 `ctx.uiWorkspace.startSession`，即 DSH 自己的“新会话”；是否出现全新会话取决于该 Workspace 有没有可复用的空白会话。
 - 红色失败标记跟随 DSH 该 Session 最新一轮完成记录：完成提醒已读后仍保留，之后有新的一轮结束或 Host 重启后清除。
-- 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`、`ctx.uiSession.sessionStatus`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.4.0-rc.1`；DSH 更新若改动这些 API，插件需要同步调整。
+- 插件使用 DSH 客户端服务（`ctx.workspaces`、`ctx.sessions`、`ctx.uiWorkspace`、`ctx.shortcuts`、`ctx.locale`、`ctx.slots`，以及注入键为 `uiSession:sessionStatus` 的 `ctx.uiSession.sessionStatus`）与 `shell.overlay` 槽位，这些都是内部 API。`engines.dsh` 固定为 `^0.4.0-rc.1`；DSH 更新若改动这些 API，插件需要同步调整。
 - 插件不添加常驻 UI，也不保存任何数据。
 
 ## 兼容性
