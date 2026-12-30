@@ -1555,7 +1555,8 @@ test('renders scoped instrument chrome with motion and focus hooks', () => {
     'data-mint-row-beam',
     'data-mint-row-highlight',
     'data-mint-search-row',
-    'data-mint-focus-rail',
+    '[data-mint-search-row]:focus-within',
+    'border-bottom-color: var(--mint-signal)',
     'data-mint-new-session',
     '@keyframes mint-palette-in',
     '@keyframes mint-view-forward',
@@ -1572,14 +1573,18 @@ test('renders scoped instrument chrome with motion and focus hooks', () => {
   }
   assert.equal(css.includes('transition: all'), false)
   assert.equal(css.includes(':root'), false)
+  assert.equal(css.includes('[data-mint-palette]::before'), false)
+  assert.equal(/\[data-mint-palette\]\s*\{[^}]*linear-gradient/.test(css), false)
+  assert.equal(css.includes('linear-gradient'), false)
   assert.equal(/\n\s*body\s*[{,]/.test(css), false)
   assert.equal(/input::placeholder\s*\{[^}]*opacity/.test(css), false)
 
   const searchRow = findAll(tree, 'div').find(node => node.props['data-mint-search-row'] !== undefined)
   assert.notEqual(searchRow, undefined)
-  const focusRail = findAll(searchRow, 'span').find(node => node.props['data-mint-focus-rail'] !== undefined)
-  assert.notEqual(focusRail, undefined)
-  assert.equal(focusRail.props['aria-hidden'], 'true')
+  assert.equal(
+    findAll(searchRow, 'span').some(node => node.props['data-mint-focus-rail'] !== undefined),
+    false,
+  )
   const keyHint = findAll(searchRow, 'span').find(node => node.props['data-mint-key-hint'] !== undefined)
   assert.notEqual(keyHint, undefined)
   assert.equal(keyHint.props['aria-hidden'], 'true')
