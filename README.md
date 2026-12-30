@@ -26,18 +26,18 @@ _Filter as you type; matched characters are highlighted and the footer shows the
 
 ![The session list for the selected workspace](docs/screenshots/session-list-light.png)
 
-_The session list: `Enter` opens the selected session, `⌘/Ctrl + Enter` or **New session** starts a new one, and the arrow keys page through the rest._
+_The session list: type to filter sessions by title, `Enter` opens the selected session, `⌘/Ctrl + Enter` or **New session** starts a new one, and the arrow keys page through the rest._
 
 ## What it does
 
 The plugin registers one command, **Switch workspace** (`⌥M` / `Alt+M` by default), and one small panel in DSH's floating overlay layer.
 
-- **Filter as you type.** Workspaces are matched against their title and their path, case insensitively. Every whitespace-separated token has to match as a substring, so scattered letters never match. Each token scores 100 for a title prefix, 80 for a title substring, and 60 for a path substring; the scores are added, and ties go to the most recently updated workspace. Matched characters are highlighted in the row.
+- **Filter as you type.** Both the Workspace and Session lists have a search input. Workspaces match against their title and path; Sessions match against their title, case insensitively in both lists. Every whitespace-separated token has to match as a substring, so scattered letters never match. Workspace tokens score 100 for a title prefix, 80 for a title substring, and 60 for a path substring; Session tokens use the title prefix and substring scores. Scores are added, and ties go to the most recently updated row. Matched characters are highlighted in the row.
 - **Recency first.** With an empty query the workspaces are listed by their most recently updated session; a workspace without sessions falls back to its creation date.
-- **Nine rows per page.** Both lists show at most nine rows with pagination at the bottom, for example `1 / 3 (Total 24)` (Chinese: `1 / 3 (共 24 条)`). `←` / `→` switch pages. The ends do not wrap, a page change selects its first row, editing the query returns to page one, and `Esc` from a session list returns to the page that held the workspace.
+- **Nine rows per page.** Both lists show at most nine rows with pagination at the bottom, for example `1 / 3 (Total 24)` (Chinese: `1 / 3 (共 24 条)`). `←` / `→` switch pages. The ends do not wrap, a page change selects its first row, editing either list's query returns to page one, and `Esc` from a session list returns to the page that held the workspace.
 - **Enter or a click enters the workspace.**
   - A workspace **without sessions** is entered right away with a **new session** — DSH's own New Session in that workspace.
-  - A workspace **with sessions** shows its **session list** instead: one row per session, newest first, with a **New session** button and the `⌘/Ctrl + Enter` hint in the header. `Enter` or a click opens the selected session; `⌘/Ctrl + Enter` (or the button) starts a new session in that workspace; `Esc` goes back to the workspace list with the query and the selection kept.
+  - A workspace **with sessions** shows its **session list** instead: one row per session, newest first, with a **Session search input**, a **New session** button and the `⌘/Ctrl + Enter` hint in the header. Typing filters sessions by title; `Enter` or a click opens the selected session; `⌘/Ctrl + Enter` (or the button) starts a new session in that workspace; `Esc` goes back to the workspace list with the Workspace query and the selection kept, while the Session search starts empty the next time a Workspace is entered.
 - **New session means DSH's New Session**: it reuses the workspace's reusable blank session (keeping its unsent draft) and creates a new session only when there is none.
 - **DSH's own visibility rules.** A workspace lists the sessions DSH itself would show there: unarchived, not `subagent` or `side` conversations, and not provisional blank sessions. The number on the right of a workspace row is that same count. A workspace whose sessions are all archived, blank or side conversations counts as "without sessions".
 - **Keyboard first.** `↑` / `↓` move the selection within the current page without wrapping, `←` / `→` switch pages, and `Enter` or a click activates the selected row. `Escape` closes the panel at the workspace list and goes back from the session list; pressing `Opt/Alt + M` again also closes the panel while it is open. A pointer that sweeps over the list cannot steal the selection for 200 ms after a keyboard step.
@@ -105,7 +105,7 @@ Open **Settings → General → Edit shortcuts** (or `⌘/Ctrl+/`), find **Switc
 ## Known limitations
 
 - Whether a workspace "has sessions" is decided from the client snapshots with DSH's visibility rules; a session that is not in the snapshot yet is not counted.
-- Each page is fixed at nine rows. A page scrolls if its rows do not fit the window. The session list has no text filter. A workspace that loses its last listed session while the panel is open falls back to the workspace list.
+- Each page is fixed at nine rows. A page scrolls if its rows do not fit the window. Session search matches titles only, not message content. A workspace that loses its last listed session while the panel is open falls back to the workspace list.
 - The panel handles `←` / `→` itself even while the search input has focus, so the keys switch pages instead of moving the text caret.
 - `⌘/Ctrl + Enter` and `Enter` in the panel are handled by the panel itself and never reach the session input behind it, so they cannot send or queue anything.
 - "New session" calls `ctx.uiWorkspace.startSession`, which is DSH's own New Session; whether a fresh session appears depends on the workspace having no reusable blank session.

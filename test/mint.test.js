@@ -204,6 +204,7 @@ function createHarness(options = {}) {
     controller: injected.controller,
     newSessionKeys: injected.newSessionKeys,
     workspaces,
+    sessions,
     sessionStatuses,
     readingState,
     listeners,
@@ -529,7 +530,7 @@ test('going back keeps the query and selects the workspace that was entered', ()
   assert.equal(controller.getSnapshot().open, false)
 })
 
-test('arrow keys do not wrap around in either level and a query resets the selection', () => {
+test('arrow keys do not wrap around in either level and each list filters its own query', () => {
   const { controller } = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1']), workspace('w2', 'two', '/two', ['s2'])],
     sessions: {
@@ -554,9 +555,167 @@ test('arrow keys do not wrap around in either level and a query resets the selec
   assert.equal(controller.getSnapshot().view, 'sessions')
   assert.equal(controller.move(-1), false)
   assert.equal(controller.getSnapshot().selected, 0)
-  // The query belongs to the workspace level.
+  assert.deepEqual(sessionIds(controller), ['s1'])
+  // Each level owns its query; editing sessions never changes the workspace filter.
   controller.setQuery('two')
   assert.equal(controller.getSnapshot().query, 'one')
+  assert.equal(controller.getSnapshot().sessionQuery, 'two')
+  assert.deepEqual(sessionIds(controller), [])
+})
+
+test('the session list filters titles with the same ranked token matching', () => {
+  const { controller } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3', 's4', 's5'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'mint old' }),
+      s2: session('s2', at('2026-02-04T00:00:00.000Z'), { displayTitle: 'mint new' }),
+      s3: session('s3', at('2026-02-03T00:00:00.000Z'), { displayTitle: 'the mint middle' }),
+      s4: session('s4', at('2026-02-05T00:00:00.000Z'), { displayTitle: 'other talk' }),
+      s5: session('s5', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'MINT older again' }),
+    },
+  })
+
+  controller.open()
+  controller.activate()
+  assert.deepEqual(sessionIds(controller), ['s4', 's2', 's3', 's5', 's1'])
+
+  controller.setQuery('MINT')
+  // Prefixes outrank substrings; equal scores keep the most recently updated first.
+  assert.deepEqual(sessionIds(controller), ['s2', 's5', 's1', 's3'])
+
+  controller.setQuery('mint middle')
+  assert.deepEqual(sessionIds(controller), ['s3'])
+
+  controller.setQuery('mn')
+  assert.deepEqual(sessionIds(controller), [])
+  assert.equal(controller.getSnapshot().itemCount, 0)
+  assert.equal(controller.getSnapshot().sessionTotal, 5)
+})
+
+test('session search is independent of the workspace query and resets on entry', () => {
+  const { controller } = createHarness({
+    items: [workspace('w1', 'alpha one', '/one', ['s1', 's2']), workspace('w2', 'beta two', '/two', ['s3'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'session alpha' }),
+      s2: session('s2', at('2026-02-04T00:00:00.000Z'), { displayTitle: 'beta talk' }),
+      s3: session('s3', at('2026-02-03T00:00:00.000Z'), { displayTitle: 'alpha again' }),
+    },
+  })
+
+  controller.open()
+  controller.setQuery('alpha')
+  assert.deepEqual(ids(controller), ['w1'])
+  controller.activate()
+
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'sessions')
+  assert.equal(snapshot.query, 'alpha')
+  assert.equal(snapshot.sessionQuery, '')
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+
+  controller.setQuery('beta')
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.query, 'alpha')
+  assert.equal(snapshot.sessionQuery, 'beta')
+  assert.deepEqual(sessionIds(controller), ['s2'])
+
+  controller.back()
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'workspaces')
+  assert.equal(snapshot.query, 'alpha')
+  assert.equal(snapshot.sessionQuery, '')
+  assert.deepEqual(ids(controller), ['w1'])
+  assert.equal(snapshot.selected, 0)
+
+  // Re-entering a Workspace starts with an unfiltered session list.
+  controller.activate()
+  assert.equal(controller.getSnapshot().sessionQuery, '')
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+  controller.setQuery('alpha')
+  assert.deepEqual(sessionIds(controller), ['s1'])
+
+  // Opening the panel again also clears the session query.
+  controller.close()
+  controller.open()
+  assert.equal(controller.getSnapshot().sessionQuery, '')
+  controller.activate()
+  assert.equal(controller.getSnapshot().sessionQuery, '')
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+})
+
+test('session search stays in the session list when nothing matches', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'Only talk' }) },
+  })
+  const { controller, opened } = harness
+  controller.open()
+  controller.activate()
+  controller.setQuery('zzz')
+
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'sessions')
+  assert.equal(snapshot.sessionQuery, 'zzz')
+  assert.equal(snapshot.itemCount, 0)
+  assert.equal(snapshot.sessionTotal, 1)
+  assert.equal(snapshot.pageCount, 0)
+  assert.deepEqual(sessionIds(controller), [])
+  assert.equal(hasFooter(harness), false)
+
+  const tree = renderPalette(harness)
+  assert.equal(textOf(tree).includes('noMatchSessions'), true)
+  assert.equal(optionRows(tree).length, 0)
+  const message = findAll(tree, 'div').find(node => node.props.role === 'status' && textOf(node) === 'noMatchSessions')
+  assert.notEqual(message, undefined)
+  assert.equal(message.props.role, 'status')
+  assert.equal(message.props['aria-live'], 'polite')
+  const inputs = findAll(tree, 'input')
+  assert.equal(inputs.length, 1)
+  assert.equal(inputs[0].props.value, 'zzz')
+  assert.equal(inputs[0].props.placeholder, 'sessionPlaceholder')
+  assert.equal(inputs[0].props['aria-label'], 'sessionAriaLabel')
+  const buttons = findAll(tree, 'button')
+  assert.equal(buttons.length, 1)
+  assert.equal(textOf(buttons[0]), '+ newSession')
+
+  controller.activate()
+  assert.deepEqual(opened, [])
+  controller.newSession()
+  assert.deepEqual(opened, [{ kind: 'new-session', id: 'w1' }])
+})
+
+test('session search follows live title and list updates while open', () => {
+  const { controller, workspaces, sessions, listeners } = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2', 's3'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'alpha one' }),
+      s2: session('s2', at('2026-02-03T00:00:00.000Z'), { displayTitle: 'alpha two' }),
+      s3: session('s3', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'beta three' }),
+    },
+  })
+
+  controller.open()
+  controller.activate()
+  controller.setQuery('alpha')
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+
+  sessions.byId.s2.displayTitle = 'gamma two'
+  for (const listener of listeners.sessions) listener()
+  assert.deepEqual(sessionIds(controller), ['s1'])
+
+  workspaces.archivedSessionIds = ['s1']
+  for (const listener of listeners.workspaces) listener()
+  let snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'sessions')
+  assert.equal(snapshot.sessionQuery, 'alpha')
+  assert.equal(snapshot.itemCount, 0)
+  assert.equal(snapshot.sessionTotal, 2)
+
+  sessions.byId.s3.displayTitle = 'alpha three'
+  for (const listener of listeners.sessions) listener()
+  snapshot = controller.getSnapshot()
+  assert.equal(snapshot.view, 'sessions')
+  assert.deepEqual(sessionIds(controller), ['s3'])
 })
 
 test('pointer selection is ignored right after a keyboard step', t => {
@@ -823,7 +982,7 @@ test('renders the workspace view with the filter input and no new session button
   assert.equal(textOf(tree).includes('one'), true)
 })
 
-test('renders the session list with a New session button and the Cmd/Ctrl + Enter hint', () => {
+test('renders the session list with a filter input, a New session button and the Cmd/Ctrl + Enter hint', () => {
   const harness = createHarness({
     items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
     sessions: {
@@ -835,7 +994,11 @@ test('renders the session list with a New session button and the Cmd/Ctrl + Ente
   harness.controller.activate()
   const tree = renderPalette(harness)
 
-  assert.equal(findAll(tree, 'input').length, 0)
+  const inputs = findAll(tree, 'input')
+  assert.equal(inputs.length, 1)
+  assert.equal(inputs[0].props.value, '')
+  assert.equal(inputs[0].props.placeholder, 'sessionPlaceholder')
+  assert.equal(inputs[0].props['aria-label'], 'sessionAriaLabel')
   const buttons = findAll(tree, 'button')
   assert.equal(buttons.length, 1)
   assert.equal(textOf(buttons[0]), '+ newSession')
@@ -847,6 +1010,28 @@ test('renders the session list with a New session button and the Cmd/Ctrl + Ente
   assert.equal(text.includes('Older talk'), true)
   // Newest first: the running, current session heads the list.
   assert.equal(text.indexOf('Newer talk') < text.indexOf('Older talk'), true)
+})
+
+test('highlights matched characters in a filtered session title', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'mint release' }),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'other talk' }),
+    },
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  harness.controller.setQuery('release')
+
+  const tree = renderPalette(harness)
+  const hits = findAll(tree, 'span').filter(
+    node => node.props.style && node.props.style.color === 'var(--mint-signal-text)',
+  )
+  assert.equal(hits.map(textOf).join(''), 'release')
+  const rows = optionRows(tree)
+  assert.equal(rows.length, 1)
+  assert.equal(textOf(rows[0]).includes('mint release'), true)
 })
 
 test('Cmd/Ctrl + Enter in the session view starts a new session and Esc goes back', () => {
@@ -890,6 +1075,39 @@ test('Cmd/Ctrl + Enter in the session view starts a new session and Esc goes bac
   assert.equal(harness.opened.length, 1)
   assert.equal(repeat.prevented, 1)
   assert.equal(repeat.stopped, 1)
+})
+
+test('keys pressed during IME composition reach the search input untouched', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-01T00:00:00.000Z')),
+      s2: session('s2', at('2026-02-02T00:00:00.000Z')),
+    },
+  })
+  const { controller, opened } = harness
+  controller.open()
+  controller.activate()
+
+  const card = cardOf(renderPalette(harness))
+  const events = [
+    keyEvent('Enter', { isComposing: true }),
+    keyEvent('Escape', { nativeEvent: { keyCode: 229 } }),
+    keyEvent('ArrowDown', { nativeEvent: { isComposing: true } }),
+    keyEvent('ArrowRight', { keyCode: 229 }),
+  ]
+  for (const event of events) {
+    card.props.onKeyDown(event)
+    assert.equal(event.prevented, 0)
+    assert.equal(event.stopped, 0)
+  }
+
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.open, true)
+  assert.equal(snapshot.view, 'sessions')
+  assert.equal(snapshot.selected, 0)
+  assert.equal(snapshot.page, 1)
+  assert.deepEqual(opened, [])
 })
 
 /** `count` workspaces without sessions, ordered by an increasing creation time. */
@@ -1036,6 +1254,39 @@ test('the session list pages too and activates the row on its current page', () 
   assert.deepEqual(opened, [{ kind: 'session', id: 's1' }])
 })
 
+test('session filtering resets paging and activates rows from the filtered pages', () => {
+  const sessionIdList = Array.from({ length: 12 }, (_, index) => `s${index + 1}`)
+  const sessions = {}
+  for (let number = 1; number <= 12; number += 1) {
+    sessions[`s${number}`] = session(`s${number}`, at('2026-01-01T00:00:00.000Z') + number * 1000, {
+      displayTitle: number === 12 ? 'unrelated' : `alpha ${number}`,
+    })
+  }
+  const { controller, opened } = createHarness({
+    items: [workspace('w1', 'one', '/one', sessionIdList)],
+    sessions,
+  })
+
+  controller.open()
+  controller.activate()
+  controller.nextPage()
+  controller.move(1)
+  controller.setQuery('alpha')
+
+  const snapshot = controller.getSnapshot()
+  assert.equal(snapshot.page, 1)
+  assert.equal(snapshot.selected, 0)
+  assert.equal(snapshot.itemCount, 11)
+  assert.equal(snapshot.pageCount, 2)
+  assert.deepEqual(sessionIds(controller), ['s11', 's10', 's9', 's8', 's7', 's6', 's5', 's4', 's3'])
+
+  assert.equal(controller.nextPage(), true)
+  assert.deepEqual(sessionIds(controller), ['s2', 's1'])
+  controller.move(1)
+  controller.activate()
+  assert.deepEqual(opened, [{ kind: 'session', id: 's1' }])
+})
+
 test('live list changes clamp the page and selection to the remaining rows', () => {
   const { controller, workspaces, listeners } = createHarness({ items: numberedWorkspaces(20) })
   controller.open()
@@ -1171,7 +1422,7 @@ test('renders a blue loading spinner while running and colored dots for other se
   const markers = findAll(tree, 'span').filter(node => node.props['data-mint-session-status'] !== undefined)
   assert.equal(markers.length, 5)
   const colors = {
-    running: 'var(--dsw-alias-state-business-primary)',
+    running: 'var(--dsw-alias-state-business-primary, #2563eb)',
     attention: 'var(--dsw-alias-state-warn-primary)',
     completed: 'var(--dsw-alias-state-success-primary)',
     failed: 'var(--dsw-alias-state-error-primary)',
@@ -1193,20 +1444,19 @@ test('renders a blue loading spinner while running and colored dots for other se
     assert.equal(spinner.props.role, 'img')
     assert.equal(spinner.props.title, 'running')
     assert.equal(spinner.props['aria-label'], 'running')
-    const track = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-track'] !== undefined)
-    const rotor = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-rotor'] !== undefined)
-    const clips = findAll(spinner, 'span').filter(node => node.props['data-mint-session-spinner-clip'] !== undefined)
-    assert.notEqual(track, undefined)
-    assert.notEqual(rotor, undefined)
-    assert.deepEqual(
-      clips.map(node => node.props['data-mint-session-spinner-clip']),
-      ['left', 'right'],
-    )
-    assert.equal(
-      findAll(spinner, 'span').filter(node => node.props['data-mint-session-spinner-arc'] !== undefined).length,
-      2,
-    )
+    const ring = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-ring'] !== undefined)
+    const arcs = findAll(spinner, 'span').filter(node => node.props['data-mint-session-spinner-arc'] !== undefined)
+    const halo = findAll(spinner, 'span').find(node => node.props['data-mint-session-spinner-halo'] !== undefined)
+    assert.notEqual(ring, undefined)
+    assert.notEqual(halo, undefined)
+    assert.equal(halo.props['aria-hidden'], 'true')
+    assert.equal(arcs.length, 1)
   }
+  const css = textOf(findAll(tree, 'style')[0])
+  assert.equal(css.includes('@keyframes mint-session-spinner-spin'), true)
+  assert.equal(css.includes('animation: mint-session-spinner-spin 0.8s linear infinite'), true)
+  assert.equal(css.includes('prefers-reduced-motion: reduce'), true)
+  assert.equal(css.includes('forced-colors: active'), true)
 })
 
 test('shows a failed session red after its completion was read', () => {
@@ -1287,4 +1537,170 @@ test('renders session rows when no reading record source exists', () => {
   assert.equal(optionRows(tree).length, 1)
   const marker = findAll(tree, 'span').find(node => node.props['data-mint-session-status'] !== undefined)
   assert.equal(marker.props['data-mint-session-status'], 'completed')
+})
+
+test('renders scoped instrument chrome with motion and focus hooks', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1'])],
+    sessions: { s1: session('s1', at('2026-02-01T00:00:00.000Z')) },
+  })
+  harness.controller.open()
+  let tree = renderPalette(harness)
+  let card = cardOf(tree)
+  assert.equal(card.props['data-mint-view'], 'workspaces')
+
+  const css = textOf(findAll(tree, 'style')[0])
+  for (const token of [
+    '[data-mint-palette]',
+    'data-mint-row-beam',
+    'data-mint-row-highlight',
+    'data-mint-search-row',
+    'data-mint-focus-rail',
+    'data-mint-new-session',
+    '@keyframes mint-palette-in',
+    '@keyframes mint-view-forward',
+    '@keyframes mint-view-back',
+    '@keyframes mint-loading-bar',
+    'prefers-reduced-motion: reduce',
+    'forced-colors: active',
+    '--mint-signal-text',
+    'color-mix(in srgb, var(--mint-signal) 70%, var(--mint-ink) 30%)',
+    'will-change: auto',
+    ":not([aria-selected='true']):hover",
+  ]) {
+    assert.equal(css.includes(token), true, token)
+  }
+  assert.equal(css.includes('transition: all'), false)
+  assert.equal(css.includes(':root'), false)
+  assert.equal(/\n\s*body\s*[{,]/.test(css), false)
+  assert.equal(/input::placeholder\s*\{[^}]*opacity/.test(css), false)
+
+  const searchRow = findAll(tree, 'div').find(node => node.props['data-mint-search-row'] !== undefined)
+  assert.notEqual(searchRow, undefined)
+  const focusRail = findAll(searchRow, 'span').find(node => node.props['data-mint-focus-rail'] !== undefined)
+  assert.notEqual(focusRail, undefined)
+  assert.equal(focusRail.props['aria-hidden'], 'true')
+  const keyHint = findAll(searchRow, 'span').find(node => node.props['data-mint-key-hint'] !== undefined)
+  assert.notEqual(keyHint, undefined)
+  assert.equal(keyHint.props['aria-hidden'], 'true')
+  assert.equal(findAll(tree, 'svg')[0].props['data-mint-search-icon'] !== undefined, true)
+  assert.equal(findAll(tree, 'input')[0].props.style.outline, undefined)
+
+  harness.controller.activate()
+  tree = renderPalette(harness)
+  card = cardOf(tree)
+  assert.equal(card.props['data-mint-view'], 'sessions')
+  const viewBody = findAll(tree, 'div').find(node => node.props['data-mint-view-body'] !== undefined)
+  assert.notEqual(viewBody, undefined)
+  assert.equal(['none', 'forward', 'back'].includes(viewBody.props['data-mint-direction']), true)
+  const button = findAll(tree, 'button')[0]
+  assert.equal(button.props['data-mint-new-session'] !== undefined, true)
+})
+
+test('renders aligned session status slots and signal row layers', () => {
+  const harness = createHarness({
+    items: [workspace('w1', 'one', '/one', ['s1', 's2'])],
+    sessions: {
+      s1: session('s1', at('2026-02-02T00:00:00.000Z'), { displayTitle: 'Running talk', running: true }),
+      s2: session('s2', at('2026-02-01T00:00:00.000Z'), { displayTitle: 'Quiet talk' }),
+    },
+  })
+  harness.controller.open()
+  harness.controller.activate()
+  const tree = renderPalette(harness)
+  const rows = optionRows(tree)
+  assert.equal(rows.length, 2)
+  for (const row of rows) {
+    assert.equal(row.props['data-mint-row'], 'session')
+    assert.notEqual(
+      findAll(row, 'span').find(node => node.props['data-mint-row-beam'] !== undefined),
+      undefined,
+    )
+    assert.notEqual(
+      findAll(row, 'span').find(node => node.props['data-mint-row-highlight'] !== undefined),
+      undefined,
+    )
+  }
+  assert.deepEqual(
+    rows.map(row => row.props['aria-selected']),
+    [true, false],
+  )
+
+  const slots = rows.map(row => findAll(row, 'span').find(node => node.props['data-mint-status-slot'] !== undefined))
+  assert.equal(
+    slots.every(node => node !== undefined),
+    true,
+  )
+  assert.equal(slots[0].props['aria-hidden'], undefined)
+  assert.equal(slots[1].props['aria-hidden'], 'true')
+  assert.notEqual(
+    findAll(slots[0], 'span').find(node => node.props['data-mint-session-status'] === 'running'),
+    undefined,
+  )
+
+  harness.controller.back()
+  const workspaceRow = optionRows(renderPalette(harness))[0]
+  assert.equal(workspaceRow.props['data-mint-row'], 'workspace')
+  assert.equal(
+    findAll(workspaceRow, 'span').some(node => node.props['data-mint-status-slot'] !== undefined),
+    false,
+  )
+})
+
+test('renders a page rail only when the list has more than one page', () => {
+  const harness = createHarness({ items: numberedWorkspaces(10) })
+  harness.controller.open()
+  let tree = renderPalette(harness)
+  let rail = findAll(tree, 'span').find(node => node.props['data-mint-page-rail'] !== undefined)
+  assert.notEqual(rail, undefined)
+  assert.equal(rail.props['aria-hidden'], 'true')
+  let thumb = findAll(rail, 'span').find(node => node.props['data-mint-page-thumb'] !== undefined)
+  assert.equal(thumb.props.style.width, 'calc(100% / 2)')
+  assert.equal(thumb.props.style.transform, 'translateX(0%)')
+  assert.equal(textOf(tree).includes('pagination:{"current":1,"total":2,"totalItems":10}'), true)
+
+  harness.controller.nextPage()
+  tree = renderPalette(harness)
+  rail = findAll(tree, 'span').find(node => node.props['data-mint-page-rail'] !== undefined)
+  thumb = findAll(rail, 'span').find(node => node.props['data-mint-page-thumb'] !== undefined)
+  assert.equal(thumb.props.style.transform, 'translateX(100%)')
+  assert.equal(textOf(tree).includes('pagination:{"current":2,"total":2,"totalItems":10}'), true)
+
+  for (const count of [1, 0]) {
+    const short = createHarness({ items: numberedWorkspaces(count) })
+    short.controller.open()
+    assert.equal(
+      findAll(renderPalette(short), 'span').some(node => node.props['data-mint-page-rail'] !== undefined),
+      false,
+    )
+  }
+})
+
+test('renders loading signal bars only in the loading state', () => {
+  const loading = createHarness({ items: numberedWorkspaces(2), phase: 'pending' })
+  loading.controller.open()
+  let tree = renderPalette(loading)
+  const bars = findAll(tree, 'span').find(node => node.props['data-mint-loading-bars'] !== undefined)
+  assert.notEqual(bars, undefined)
+  assert.equal(bars.props['aria-hidden'], 'true')
+  assert.equal(findAll(bars, 'span').filter(node => node.props['data-mint-loading-bar'] !== undefined).length, 3)
+  const status = findAll(tree, 'div').find(node => node.props.role === 'status' && textOf(node) === 'loading')
+  assert.notEqual(status, undefined)
+  assert.equal(status.props['aria-live'], 'polite')
+
+  const ready = createHarness({ items: numberedWorkspaces(2) })
+  ready.controller.open()
+  assert.equal(
+    findAll(renderPalette(ready), 'span').some(node => node.props['data-mint-loading-bars'] !== undefined),
+    false,
+  )
+
+  const error = createHarness({ items: numberedWorkspaces(2), state: 'error' })
+  error.controller.open()
+  tree = renderPalette(error)
+  assert.equal(textOf(tree).includes('failed'), true)
+  assert.equal(
+    findAll(tree, 'span').some(node => node.props['data-mint-loading-bars'] !== undefined),
+    false,
+  )
 })

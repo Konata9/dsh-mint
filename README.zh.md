@@ -24,18 +24,18 @@ _输入即过滤；命中的字符会高亮，底部显示页码与命中数量�
 
 ![所选 Workspace 的 Session 列表](docs/screenshots/session-list-light.png)
 
-_Session 列表：`Enter` 打开所选会话，`⌘/Ctrl + Enter` 或 **新建 Session** 新建会话，方向键翻页。_
+_Session 列表：输入即可按标题过滤会话，`Enter` 打开所选会话，`⌘/Ctrl + Enter` 或 **新建 Session** 新建会话，方向键翻页。_
 
 ## 功能
 
 插件只注册一个命令 **切换 Workspace**（默认 `⌥M` / `Alt+M`），以及浮层里的一个小面板。
 
-- **输入即过滤。** 按 Workspace 的标题与路径匹配（不区分大小写），以空白分隔的每个 token 都必须作为子串命中，分散的字母不会匹配。每个 token 计分：标题前缀 100 分、标题子串 80 分、路径子串 60 分；多个 token 的分数相加，分数相同则最近更新的排在前面。命中的字符会在行内高亮。
+- **输入即过滤。** Workspace 与 Session 列表都有搜索输入框。Workspace 按标题与路径匹配，Session 按标题匹配（均不区分大小写）；以空白分隔的每个 token 都必须作为子串命中，分散的字母不会匹配。Workspace 每个 token 计分：标题前缀 100 分、标题子串 80 分、路径子串 60 分；Session 沿用标题前缀 / 子串计分。多个 token 的分数相加，分数相同则最近更新的排在前面。命中的字符会在行内高亮。
 - **最近优先。** 查询为空时按各 Workspace 最近更新的会话排序；没有会话的 Workspace 退回到它的创建时间。
-- **每页 9 条。** Workspace 与 Session 列表每页最多显示 9 行，底部显示分页信息，例如 `1 / 3 (共 24 条)`（English: `1 / 3 (Total 24)`）。按 `←` / `→` 切到上一页 / 下一页；到头不循环，翻页后选中新页第一条。修改查询词会回到第 1 页；从 Session 列表按 `Esc` 返回时仍停留在原 Workspace 所在的那一页。
+- **每页 9 条。** Workspace 与 Session 列表每页最多显示 9 行，底部显示分页信息，例如 `1 / 3 (共 24 条)`（English: `1 / 3 (Total 24)`）。按 `←` / `→` 切到上一页 / 下一页；到头不循环，翻页后选中新页第一条。修改任一列表的查询词会回到第 1 页；从 Session 列表按 `Esc` 返回时仍停留在原 Workspace 所在的那一页。
 - **回车或点击进入该 Workspace。**
   - **没有 Session** 的 Workspace：直接进入并打开一个**新 Session**——即 DSH 自己的“新会话”。
-  - **有 Session** 的 Workspace：切换为 **Session 列表**，每个会话一行、最近的在前；顶部带 **「新建 Session」按钮** 和 `⌘/Ctrl + Enter` 提示。`Enter` 或点击打开所选会话；`⌘/Ctrl + Enter`（或点按钮）在该 Workspace 新建会话；`Esc` 返回 Workspace 列表，查询词与选中项保留。
+  - **有 Session** 的 Workspace：切换为 **Session 列表**，每个会话一行、最近的在前；顶部带 **Session 搜索输入框**、**「新建 Session」按钮** 和 `⌘/Ctrl + Enter` 提示。输入即按 Session 标题过滤；`Enter` 或点击打开所选会话；`⌘/Ctrl + Enter`（或点按钮）在该 Workspace 新建会话；`Esc` 返回 Workspace 列表，Workspace 的查询词与选中项保留，Session 搜索在下次进入 Workspace 时从空开始。
 - **“新建 Session”即 DSH 的“新会话”**：优先复用该 Workspace 可复用的空白会话（保留未发送草稿），没有时才新建。
 - **按 DSH 的可见性规则**：Workspace 下列出的是 DSH 自己会显示在那里的会话——未归档、不是 `subagent` 或 `side` 会话、也不是临时的空白会话；Workspace 行右侧的数字就是同一口径的数量。会话全部归档、只有空白或 side 会话的 Workspace 视为“没有 Session”。
 - **键盘优先。** `↑` / `↓` 在当前页内移动选中项（不循环），`←` / `→` 翻页，回车或点击激活选中项。`Esc` 在 Workspace 列表关闭面板、在 Session 列表返回上一级；面板打开时再按一次 `Opt/Alt + M` 也会关闭。键盘移动后 200ms 内，鼠标划过列表不会抢走选中项。
@@ -103,7 +103,7 @@ dsh plugin --profile web add @konata9/dsh-mint
 ## 已知限制
 
 - “该 Workspace 有没有 Session”由客户端快照按 DSH 的可见性规则判定；尚未出现在快照中的会话不计入。
-- 每页固定 9 条；页面内的行放不下时列表可滚动。Session 列表没有文本过滤。面板打开期间某 Workspace 失去最后一个列出的会话时，会退回 Workspace 列表。
+- 每页固定 9 条；页面内的行放不下时列表可滚动。Session 搜索只匹配 Session 标题，不匹配正文。面板打开期间某 Workspace 失去最后一个列出的会话时，会退回 Workspace 列表。
 - 即使搜索输入框有焦点，`←` / `→` 也由面板处理为翻页，不会移动输入光标。
 - 面板内的 `⌘/Ctrl + Enter` 与 `Enter` 由面板自己处理，不会传到后面的会话输入框，因此不会发送或排队任何内容。
 - “新建 Session”调用 `ctx.uiWorkspace.startSession`，即 DSH 自己的“新会话”；是否出现全新会话取决于该 Workspace 有没有可复用的空白会话。

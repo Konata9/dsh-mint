@@ -2,8 +2,9 @@
  * Client half of @konata9/dsh-mint.
  *
  * Opt/Alt + M opens a small Spotlight-style panel. The first level filters
- * Workspaces; entering one that has sessions shows its session list, entering
- * one without sessions starts a new session in it right away. No Harness
+ * Workspaces and the second filters the selected Workspace's Sessions; entering
+ * a Workspace that has sessions shows its session list, entering one without
+ * sessions starts a new session in it right away. No Harness
  * Client package is imported as a module: React comes from the browser module
  * table and everything else goes through cordis services (`ctx.workspaces`,
  * `ctx.sessions`, `ctx.uiWorkspace`, `ctx.shortcuts`, `ctx.slots`,
@@ -23,83 +24,344 @@ window.__ModuleLoader__.load({
     const MOUSE_ENTER_SUPPRESS_MS = 200
     const PAGE_SIZE = 9
     const SPINNER_EDGE = 14
+    const SPINNER_STROKE = 2
+    const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
     const SESSION_TONE_COLORS = {
-      running: 'var(--dsw-alias-state-business-primary)',
+      running: 'var(--dsw-alias-state-business-primary, #2563eb)',
       attention: 'var(--dsw-alias-state-warn-primary)',
       completed: 'var(--dsw-alias-state-success-primary)',
       failed: 'var(--dsw-alias-state-error-primary)',
     }
-    const SPINNER_CSS = `
-      [data-mint-session-spinner-track],
-      [data-mint-session-spinner-arc] {
-        position: absolute;
-        box-sizing: border-box;
-        border: var(--mint-spinner-stroke) solid currentColor;
-        border-radius: 50%;
+    const PALETTE_CSS = `
+      [data-mint-palette] {
+        --mint-surface: var(--dsw-alias-bg-layer-2);
+        --mint-surface-raised: var(--dsw-alias-bg-layer-3);
+        --mint-ink: var(--dsw-alias-label-primary);
+        --mint-muted: var(--dsw-alias-label-secondary);
+        --mint-line: var(--dsw-alias-border-l1);
+        --mint-line-strong: var(--dsw-alias-border-l2);
+        --mint-signal: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4176e6);
+        --mint-signal-active: var(--dsw-alias-state-business-primary, #2563eb);
+        --mint-signal-text: #1d4ed8;
+        --mint-signal-text: color-mix(in srgb, var(--mint-signal) 70%, var(--mint-ink) 30%);
+        --mint-signal-wash: var(--dsw-alias-interactive-bg-hover);
+        --mint-signal-wash: color-mix(in srgb, var(--mint-signal) 12%, transparent);
+        --mint-signal-strong: var(--dsw-alias-interactive-bg-hover-accent);
+        --mint-signal-strong: color-mix(in srgb, var(--mint-signal) 24%, transparent);
+        --mint-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+        --mint-fast: 120ms;
+        --mint-base: 160ms;
+        --mint-slow: 200ms;
+        color: var(--mint-ink);
+        font-family: var(--dsw-font-family);
+        background: var(--mint-surface);
+        background: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--mint-signal) 4%, var(--mint-surface)) 0%,
+          var(--mint-surface) 38%
+        );
+        border: 1px solid var(--mint-line-strong);
+        animation: mint-palette-in var(--mint-slow) var(--mint-ease-out) both;
       }
-      [data-mint-session-spinner-track] {
-        inset: var(--mint-spinner-inset);
-        opacity: 0.25;
-      }
-      [data-mint-session-spinner-rotor] {
-        position: absolute;
-        inset: 0;
-        animation: mint-session-spinner-rotate 1.5s linear infinite;
-        will-change: transform;
-      }
-      [data-mint-session-spinner-clip] {
+      [data-mint-palette]::before {
+        content: '';
         position: absolute;
         top: 0;
-        width: 50%;
-        height: 100%;
-        overflow: hidden;
+        left: 16px;
+        right: 16px;
+        height: 1px;
+        pointer-events: none;
+        background: linear-gradient(90deg, transparent, var(--mint-signal), var(--mint-signal-active), transparent);
+        opacity: 0.55;
+        transition: opacity var(--mint-fast) ease;
       }
-      [data-mint-session-spinner-clip='left'] { left: 0; }
-      [data-mint-session-spinner-clip='right'] { right: 0; }
-      [data-mint-session-spinner-arc] {
-        top: var(--mint-spinner-inset);
-        width: calc(200% - 2 * var(--mint-spinner-inset));
-        height: calc(200% - 2 * var(--mint-spinner-inset));
-        forced-color-adjust: none;
+      [data-mint-palette]:focus-within::before { opacity: 0.95; }
+      [data-mint-palette]:focus-visible {
+        outline: 2px solid var(--mint-signal);
+        outline-offset: -2px;
+      }
+      [data-mint-palette] [data-mint-search-row] { position: relative; }
+      [data-mint-palette] [data-mint-focus-rail] {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        bottom: 0;
+        height: 2px;
+        border-radius: 2px;
+        pointer-events: none;
+        background: linear-gradient(90deg, transparent, var(--mint-signal), var(--mint-signal-active), transparent);
+        opacity: 0.45;
+        transform: scaleX(0.55);
+        transform-origin: center;
+        transition: transform var(--mint-fast) var(--mint-ease-out), opacity var(--mint-fast) ease;
+      }
+      [data-mint-palette] [data-mint-search-row]:focus-within [data-mint-focus-rail] {
+        opacity: 1;
+        transform: scaleX(1);
+      }
+      [data-mint-palette] input {
+        outline: none;
+        color: var(--mint-ink);
+        caret-color: var(--mint-signal-active);
+      }
+      [data-mint-palette] input::placeholder {
+        color: var(--mint-muted);
+      }
+      [data-mint-palette] [data-mint-search-icon] {
+        color: var(--mint-muted);
+        transition: color var(--mint-fast) ease;
+      }
+      [data-mint-palette] [data-mint-search-row]:focus-within [data-mint-search-icon] {
+        color: var(--mint-signal-active);
+      }
+      [data-mint-palette] [data-mint-key-hint] {
+        flex: 0 0 auto;
+        padding: 2px 6px;
+        border: 1px solid var(--mint-line-strong);
+        border-radius: 6px;
+        background: var(--mint-surface-raised);
+        color: var(--mint-muted);
+        font-family: ${MONO_FONT};
+        font-size: 11px;
+        line-height: 16px;
+      }
+      [data-mint-palette] [data-mint-view-body] {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+      }
+      [data-mint-palette] [data-mint-list] {
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: var(--mint-line-strong) transparent;
+      }
+      [data-mint-palette] [data-mint-list]::-webkit-scrollbar { width: 6px; }
+      [data-mint-palette] [data-mint-list]::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: var(--mint-line-strong);
+      }
+      [data-mint-palette] [data-mint-row] {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+      }
+      [data-mint-palette] [data-mint-row-highlight] {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: var(--mint-signal-wash);
+        opacity: 0;
+        transition: opacity var(--mint-fast) ease;
+      }
+      [data-mint-palette] [data-mint-row][aria-selected='true'] [data-mint-row-highlight] { opacity: 1; }
+      [data-mint-palette] [data-mint-row]:not([aria-selected='true']):hover [data-mint-row-highlight] { opacity: 0.55; }
+      [data-mint-palette] [data-mint-row-beam] {
+        position: absolute;
+        left: 0;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        border-radius: 2px;
+        pointer-events: none;
+        background: linear-gradient(180deg, var(--mint-signal), var(--mint-signal-active));
+        opacity: 0;
+        transform: scaleY(0.4);
+        transform-origin: center;
+        transition: opacity var(--mint-fast) ease, transform var(--mint-fast) var(--mint-ease-out);
+      }
+      [data-mint-palette] [data-mint-row][aria-selected='true'] [data-mint-row-beam] {
+        opacity: 1;
+        transform: scaleY(1);
+      }
+      [data-mint-palette] [data-mint-new-session] {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border: 1px solid var(--dsw-alias-button-ghost-active-border);
+        border-radius: var(--dsw-radius-xs);
+        background: var(--dsw-alias-button-ghost-active-fill);
+        color: var(--mint-ink);
+        font-family: inherit;
+        font-size: var(--dsw-font-xs-13-font-size, 12px);
+        line-height: 16px;
+        cursor: pointer;
+        transition: transform var(--mint-fast) var(--mint-ease-out), background-color var(--mint-fast) ease,
+          border-color var(--mint-fast) ease;
+      }
+      [data-mint-palette] [data-mint-new-session]:hover {
+        transform: translateY(-1px);
+        background: var(--dsw-alias-button-ghost-active-hover);
+        border-color: var(--mint-signal);
+      }
+      [data-mint-palette] [data-mint-new-session]:active { transform: scale(0.97); }
+      [data-mint-palette] [data-mint-new-session]:focus-visible {
+        outline: 2px solid var(--mint-signal);
+        outline-offset: 2px;
+      }
+      [data-mint-palette] [data-mint-level-pips] {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+        margin-right: 2px;
+      }
+      [data-mint-palette] [data-mint-level-dot] {
+        display: inline-block;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: var(--mint-line-strong);
+      }
+      [data-mint-palette] [data-mint-level-dot][data-mint-level-active='true'] {
+        background: var(--mint-signal-active);
+      }
+      [data-mint-palette] [data-mint-page-rail] {
+        display: inline-block;
+        position: relative;
+        width: 56px;
+        height: 2px;
+        flex: 0 0 auto;
+        border-radius: 2px;
+        overflow: hidden;
+        vertical-align: middle;
+        background: var(--mint-line);
+      }
+      [data-mint-palette] [data-mint-page-thumb] {
+        position: absolute;
+        top: 0;
+        left: 0;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--mint-signal-active);
+        transition: transform var(--mint-fast) var(--mint-ease-out);
+      }
+      [data-mint-palette] [data-mint-loading-bars] {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        height: 14px;
+        margin-right: 8px;
+        vertical-align: middle;
+      }
+      [data-mint-palette] [data-mint-loading-bar] {
+        display: inline-block;
+        width: 2px;
+        height: 12px;
+        border-radius: 2px;
+        background: var(--mint-signal-active);
+        transform-origin: center;
+        animation: mint-loading-bar 900ms ease-in-out infinite;
+      }
+      [data-mint-palette] [data-mint-view-body][data-mint-direction='forward'] {
+        animation: mint-view-forward var(--mint-base) var(--mint-ease-out) both;
+      }
+      [data-mint-palette] [data-mint-view-body][data-mint-direction='back'] {
+        animation: mint-view-back var(--mint-base) var(--mint-ease-out) both;
+      }
+      [data-mint-palette] [data-mint-session-spinner-halo] {
+        position: absolute;
+        inset: -3px;
+        border-radius: 50%;
+        pointer-events: none;
+        background: currentColor;
+        opacity: 0.12;
+        transform: scale(0.85);
+        animation: mint-session-spinner-halo 1.8s ease-in-out infinite;
+      }
+      [data-mint-palette] [data-mint-session-spinner-ring],
+      [data-mint-palette] [data-mint-session-spinner-arc] {
+        position: absolute;
+        inset: 0;
+        box-sizing: border-box;
+        border-radius: 50%;
+      }
+      [data-mint-palette] [data-mint-session-spinner-ring] {
+        border: ${SPINNER_STROKE}px solid currentColor;
+        opacity: 0.16;
+      }
+      [data-mint-palette] [data-mint-session-spinner-arc] {
+        border: ${SPINNER_STROKE}px solid transparent;
+        border-top-color: currentColor;
+        border-right-color: currentColor;
+        animation: mint-session-spinner-spin 0.8s linear infinite;
         will-change: transform;
       }
-      [data-mint-session-spinner-clip='left'] [data-mint-session-spinner-arc] {
-        left: var(--mint-spinner-inset);
-        border-color: currentColor transparent transparent currentColor;
-        transform: rotate(81deg);
-        animation: mint-session-spinner-breathe-left 1.5s ease-in-out infinite;
-      }
-      [data-mint-session-spinner-clip='right'] [data-mint-session-spinner-arc] {
-        right: var(--mint-spinner-inset);
-        border-color: currentColor currentColor transparent transparent;
-        transform: rotate(-81deg);
-        animation: mint-session-spinner-breathe-right 1.5s ease-in-out infinite;
-      }
-      @keyframes mint-session-spinner-rotate {
+      @keyframes mint-session-spinner-spin {
         to { transform: rotate(360deg); }
       }
-      @keyframes mint-session-spinner-breathe-left {
-        0%, 100% { transform: rotate(99deg); }
-        50% { transform: rotate(62.5deg); }
+      @keyframes mint-session-spinner-halo {
+        0%, 100% { opacity: 0.10; transform: scale(0.85); }
+        50% { opacity: 0.22; transform: scale(1.12); }
       }
-      @keyframes mint-session-spinner-breathe-right {
-        0%, 100% { transform: rotate(-99deg); }
-        50% { transform: rotate(-62.5deg); }
+      @keyframes mint-palette-in {
+        from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.985); }
+        to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+      }
+      @keyframes mint-view-forward {
+        from { opacity: 0; transform: translateX(8px); }
+        to { opacity: 1; transform: translateX(0); }
+      }
+      @keyframes mint-view-back {
+        from { opacity: 0; transform: translateX(-8px); }
+        to { opacity: 1; transform: translateX(0); }
+      }
+      @keyframes mint-loading-bar {
+        0%, 100% { opacity: 0.55; transform: scaleY(0.35); }
+        50% { opacity: 1; transform: scaleY(1); }
       }
       @media (prefers-reduced-motion: reduce) {
-        [data-mint-session-spinner-rotor],
-        [data-mint-session-spinner-arc] {
-          animation: none;
-          will-change: auto;
+        [data-mint-palette],
+        [data-mint-palette]::before,
+        [data-mint-palette] [data-mint-view-body],
+        [data-mint-palette] [data-mint-row-highlight],
+        [data-mint-palette] [data-mint-row-beam],
+        [data-mint-palette] [data-mint-focus-rail],
+        [data-mint-palette] [data-mint-search-icon],
+        [data-mint-palette] [data-mint-new-session],
+        [data-mint-palette] [data-mint-session-spinner-arc],
+        [data-mint-palette] [data-mint-session-spinner-halo],
+        [data-mint-palette] [data-mint-loading-bar],
+        [data-mint-palette] [data-mint-page-thumb] {
+          animation: none !important;
+          transition: none !important;
+        }
+        [data-mint-palette] [data-mint-row-beam] { transform: none !important; }
+        [data-mint-palette] [data-mint-new-session]:hover,
+        [data-mint-palette] [data-mint-new-session]:active { transform: none !important; }
+        [data-mint-palette] [data-mint-session-spinner-halo] {
+          opacity: 0.12;
+          transform: none;
+        }
+        [data-mint-palette] [data-mint-session-spinner-arc] { will-change: auto; }
+        [data-mint-palette] [data-mint-loading-bar] {
+          opacity: 0.8;
+          transform: none;
         }
       }
       @media (forced-colors: active) {
-        [data-mint-session-spinner-clip='left'] [data-mint-session-spinner-arc] {
-          border-color: CanvasText transparent transparent CanvasText;
+        [data-mint-palette] [data-mint-row][aria-selected='true'] {
+          outline: 2px solid Highlight;
+          outline-offset: -2px;
         }
-        [data-mint-session-spinner-clip='right'] [data-mint-session-spinner-arc] {
-          border-color: CanvasText CanvasText transparent transparent;
+        [data-mint-palette] [data-mint-row-beam] { background: Highlight; }
+        [data-mint-palette] [data-mint-row-highlight] { background: transparent; }
+        [data-mint-palette] [data-mint-focus-rail] { background: Highlight; }
+        [data-mint-palette] [data-mint-page-thumb] { background: Highlight; }
+        [data-mint-palette] [data-mint-loading-bar] { background: Highlight; }
+        [data-mint-palette] [data-mint-search-icon],
+        [data-mint-palette] input { color: CanvasText; }
+        [data-mint-palette] [data-mint-session-spinner-ring] {
+          border-color: CanvasText;
         }
+        [data-mint-palette] [data-mint-session-spinner-arc] {
+          forced-color-adjust: none;
+          border-color: transparent;
+          border-top-color: CanvasText;
+          border-right-color: CanvasText;
+        }
+        [data-mint-palette] [data-mint-session-spinner-halo] { display: none; }
       }
     `
 
@@ -108,11 +370,15 @@ window.__ModuleLoader__.load({
         command: 'Switch workspace',
         ariaLabel: 'Switch workspace',
         placeholder: 'Switch workspace…',
+        sessionAriaLabel: 'Search sessions',
+        sessionPlaceholder: 'Search sessions…',
         current: 'Current',
         loading: 'Loading workspaces…',
         failed: 'Workspaces could not be loaded',
         empty: 'No workspaces yet',
         noMatch: 'No matching workspace',
+        emptySessions: 'No sessions in this workspace',
+        noMatchSessions: 'No matching sessions',
         newSession: 'New session',
         newSessionHint: '{keys} + Enter  New session',
         backHint: 'Esc  Back',
@@ -126,11 +392,15 @@ window.__ModuleLoader__.load({
         command: '切换 Workspace',
         ariaLabel: '切换 Workspace',
         placeholder: '切换 Workspace…',
+        sessionAriaLabel: '搜索 Session',
+        sessionPlaceholder: '搜索 Session…',
         current: '当前',
         loading: '正在加载 Workspace…',
         failed: '无法加载 Workspace',
         empty: '还没有 Workspace',
         noMatch: '没有匹配的 Workspace',
+        emptySessions: '该 Workspace 还没有 Session',
+        noMatchSessions: '没有匹配的 Session',
         newSession: '新建 Session',
         newSessionHint: '{keys} + Enter 新建 Session',
         backHint: 'Esc 返回',
@@ -331,24 +601,28 @@ window.__ModuleLoader__.load({
         view: 'workspaces',
         workspaceId: undefined,
         query: '',
+        sessionQuery: '',
         selected: 0,
         page: 1,
         status: 'ready',
       }
       let rows = []
       let ranked = []
+      let sessionBaseRows = []
       let sessionRows = []
       let sessionHeader
       let snapshot = {
         open: false,
         view: 'workspaces',
         query: '',
+        sessionQuery: '',
         selected: 0,
         entries: [],
         sessions: [],
         workspace: undefined,
         status: 'ready',
         total: 0,
+        sessionTotal: 0,
         page: 1,
         pageCount: 0,
         itemCount: 0,
@@ -374,12 +648,14 @@ window.__ModuleLoader__.load({
           open: state.open,
           view: state.view,
           query: state.query,
+          sessionQuery: state.sessionQuery,
           selected: state.selected,
           entries: state.view === 'sessions' ? [] : pageItems,
           sessions: state.view === 'sessions' ? pageItems : [],
           workspace: sessionHeader,
           status: state.status,
           total: rows.length,
+          sessionTotal: sessionBaseRows.length,
           page: state.page,
           pageCount: pageCountOf(items.length),
           itemCount: items.length,
@@ -432,17 +708,24 @@ window.__ModuleLoader__.load({
         const visible = item === undefined ? [] : visibleSessionsOf(item, sources.byId, sources.archived)
         if (item === undefined || visible.length === 0) {
           // The Workspace vanished or lost every listed session: fall back to the first level.
+          sessionBaseRows = []
           sessionRows = []
           sessionHeader = undefined
           return toWorkspaceList(next, next.workspaceId)
         }
         const mainSessionId = mainSessionIdOf(sources.sessions)
-        sessionRows = visible.map(session => ({
+        sessionBaseRows = visible.map(session => ({
           sessionId: session.id,
           title: session.displayTitle || session.id,
+          path: '',
+          latestUpdatedAt: session.updatedAt,
           running: session.running === true,
           isCurrent: session.id === mainSessionId,
           lastTurnFailed: sources.readingItems[session.id]?.failed === true,
+        }))
+        sessionRows = rankRows(sessionBaseRows, next.sessionQuery).map(entry => ({
+          ...entry.row,
+          titleIndices: entry.title,
         }))
         sessionHeader = { workspaceId: item.workspaceId, title: item.title, path: item.path }
         return fitPaging(next, sessionRows.length)
@@ -455,6 +738,7 @@ window.__ModuleLoader__.load({
         if (next.view === 'sessions') {
           next = reconcileSessionView(next, sources)
         } else {
+          sessionBaseRows = []
           sessionRows = []
           sessionHeader = undefined
           next = fitPaging(next, ranked.length)
@@ -510,6 +794,7 @@ window.__ModuleLoader__.load({
           view: 'workspaces',
           workspaceId: undefined,
           query: '',
+          sessionQuery: '',
           selected: 0,
           page: 1,
         }
@@ -550,8 +835,13 @@ window.__ModuleLoader__.load({
       const currentLength = () => pageLength(itemsOf(state.view).length, state.page)
 
       const setQuery = value => {
-        if (state.view !== 'workspaces' || value === state.query) return
-        state = { ...state, query: value, selected: 0, page: 1 }
+        if (state.view === 'sessions') {
+          if (value === state.sessionQuery) return
+          state = { ...state, sessionQuery: value, selected: 0, page: 1 }
+        } else {
+          if (value === state.query) return
+          state = { ...state, query: value, selected: 0, page: 1 }
+        }
         refresh()
       }
 
@@ -630,6 +920,7 @@ window.__ModuleLoader__.load({
           ...state,
           view: 'sessions',
           workspaceId: entry.row.workspaceId,
+          sessionQuery: '',
           selected: 0,
           page: 1,
         }
@@ -661,7 +952,7 @@ window.__ModuleLoader__.load({
       /** Leave the session list for the Workspace list, keeping the query and the Workspace. */
       const back = () => {
         if (!state.open || state.view !== 'sessions') return
-        state = toWorkspaceList(state, state.workspaceId)
+        state = toWorkspaceList({ ...state, sessionQuery: '' }, state.workspaceId)
         refresh()
       }
 
@@ -702,13 +993,8 @@ window.__ModuleLoader__.load({
         boxSizing: 'border-box',
         pointerEvents: 'auto',
         overflow: 'hidden',
-        outline: 'none',
-        background: 'var(--dsw-alias-bg-layer-2)',
-        border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: 'var(--dsw-radius-md)',
         boxShadow: 'var(--dsw-elevation-prominent)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontFamily: 'var(--dsw-font-family)',
       },
       inputRow: {
         display: 'flex',
@@ -717,62 +1003,68 @@ window.__ModuleLoader__.load({
         padding: '10px 12px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
       },
-      headerRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px' },
+      headerRow: { display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px 8px' },
+      headerTitleRow: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 },
+      pips: { display: 'inline-flex', alignItems: 'center', gap: '4px', flex: '0 0 auto', marginRight: '2px' },
+      pip: active => ({
+        display: 'inline-block',
+        width: 4,
+        height: 4,
+        borderRadius: '50%',
+        background: active ? 'var(--mint-signal-active)' : 'var(--mint-line-strong)',
+      }),
       headerTitle: {
-        fontSize: 'var(--dsw-font-s-14-font-size, 14px)',
+        fontSize: '15px',
         lineHeight: '20px',
-        fontWeight: 500,
+        fontWeight: 600,
         whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
       },
       hintRow: {
-        padding: '0 12px 8px',
+        padding: '0 12px 9px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        fontFamily: MONO_FONT,
         fontSize: '12px',
         lineHeight: '16px',
-        color: 'var(--dsw-alias-label-tertiary)',
+        color: 'var(--mint-muted)',
+        letterSpacing: '0.01em',
       },
-      button: {
-        flex: '0 0 auto',
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '4px',
-        padding: '4px 10px',
-        border: '1px solid var(--dsw-alias-button-ghost-active-border)',
-        borderRadius: 'var(--dsw-radius-xs)',
-        background: 'var(--dsw-alias-button-ghost-active-fill)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontFamily: 'inherit',
-        fontSize: 'var(--dsw-font-xs-13-font-size, 12px)',
-        lineHeight: '16px',
-        cursor: 'pointer',
-      },
-      icon: { width: 16, height: 16, flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary)' },
+      icon: { width: 16, height: 16, flex: '0 0 auto' },
       input: {
         flex: '1 1 auto',
         minWidth: 0,
         padding: 0,
         border: 'none',
-        outline: 'none',
         background: 'transparent',
         color: 'inherit',
         fontFamily: 'inherit',
         fontSize: 'var(--dsw-font-m-18-font-size, 18px)',
         lineHeight: '24px',
       },
-      hint: { flex: '0 0 auto', fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' },
+      viewBody: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 },
       list: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '4px' },
-      row: selected => ({
+      row: kind => ({
         display: 'flex',
         alignItems: 'center',
         gap: '8px',
         padding: '6px 8px',
+        minHeight: kind === 'session' ? 40 : 48,
         borderRadius: 'var(--dsw-radius-xs)',
         cursor: 'pointer',
-        background: selected ? 'var(--dsw-alias-interactive-bg-hover)' : 'transparent',
-        boxShadow: selected ? 'inset 2px 0 0 var(--dsw-alias-brand-primary)' : 'none',
+        position: 'relative',
+        isolation: 'isolate',
+        overflow: 'hidden',
       }),
+      rowContent: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        flex: '1 1 auto',
+        minWidth: 0,
+        position: 'relative',
+        zIndex: 1,
+      },
       text: { flex: '1 1 auto', minWidth: 0 },
       title: {
         fontSize: 'var(--dsw-font-s-14-font-size, 14px)',
@@ -782,6 +1074,7 @@ window.__ModuleLoader__.load({
         textOverflow: 'ellipsis',
       },
       path: {
+        fontFamily: MONO_FONT,
         fontSize: 'var(--dsw-font-xs-13-font-size, 12px)',
         lineHeight: '16px',
         color: 'var(--dsw-alias-label-secondary)',
@@ -789,12 +1082,21 @@ window.__ModuleLoader__.load({
         overflow: 'hidden',
         textOverflow: 'ellipsis',
       },
-      hit: { color: 'var(--dsw-alias-brand-primary)' },
+      hit: { color: 'var(--mint-signal-text)', fontWeight: 600 },
+      statusSlot: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flex: 'none',
+        width: 16,
+        height: 16,
+        marginRight: 6,
+        verticalAlign: '-3px',
+      },
       dot: {
         display: 'inline-block',
         width: 6,
         height: 6,
-        marginRight: 6,
         borderRadius: '50%',
         verticalAlign: 'middle',
       },
@@ -804,7 +1106,6 @@ window.__ModuleLoader__.load({
         flex: 'none',
         width: SPINNER_EDGE,
         height: SPINNER_EDGE,
-        marginRight: 6,
         verticalAlign: 'middle',
         color: SESSION_TONE_COLORS.running,
       },
@@ -812,13 +1113,27 @@ window.__ModuleLoader__.load({
         flex: '0 0 auto',
         padding: '1px 6px',
         borderRadius: 'var(--dsw-radius-xs)',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--mint-signal-strong)',
+        background: 'var(--mint-signal-wash)',
         fontSize: '11px',
         lineHeight: '16px',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--mint-signal-text)',
       },
-      count: { flex: '0 0 auto', fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' },
+      count: {
+        flex: '0 0 auto',
+        padding: '1px 6px',
+        border: '1px solid var(--mint-line)',
+        borderRadius: '6px',
+        background: 'var(--mint-surface-raised)',
+        fontFamily: MONO_FONT,
+        fontSize: '11px',
+        lineHeight: '16px',
+        color: 'var(--mint-muted)',
+        fontVariantNumeric: 'tabular-nums',
+      },
       message: {
+        display: 'flex',
+        alignItems: 'center',
         padding: '12px 8px',
         fontSize: 'var(--dsw-font-s-14-font-size, 14px)',
         lineHeight: '20px',
@@ -827,15 +1142,19 @@ window.__ModuleLoader__.load({
       footer: {
         flex: '0 0 auto',
         display: 'flex',
-        justifyContent: 'flex-end',
+        justifyContent: 'space-between',
         alignItems: 'center',
+        gap: '12px',
         padding: '6px 12px',
         borderTop: '1px solid var(--dsw-alias-border-l1)',
+        fontFamily: MONO_FONT,
         fontSize: '12px',
         lineHeight: '16px',
-        color: 'var(--dsw-alias-label-tertiary)',
+        color: 'var(--mint-muted)',
         fontVariantNumeric: 'tabular-nums',
       },
+      footerLeft: { flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 },
+      paginationText: { flex: '0 0 auto' },
     }
 
     /** A magnifier glyph; the panel's only decoration. */
@@ -850,47 +1169,32 @@ window.__ModuleLoader__.load({
           strokeLinecap: 'round',
           style: styles.icon,
           'aria-hidden': 'true',
+          'data-mint-search-icon': '',
         },
         React.createElement('circle', { cx: 7, cy: 7, r: 4.5 }),
         React.createElement('path', { d: 'M10.5 10.5 L14 14' }),
       )
     }
 
-    /** The blue running loader, with DSH StateDot's rotating ring and breathing arc. */
+    /** The blue running loader: a faint track with a rotating half-ring arc. */
     function SessionSpinner({ label }) {
       return React.createElement(
         'span',
         {
-          style: {
-            ...styles.spinner,
-            '--mint-spinner-stroke': `${SPINNER_EDGE / 12}px`,
-            '--mint-spinner-inset': `${SPINNER_EDGE / 16}px`,
-          },
+          style: styles.spinner,
           role: 'img',
           'aria-label': label,
           title: label,
           'data-mint-session-status': 'running',
           'data-mint-session-spinner': '',
         },
-        React.createElement('span', { 'data-mint-session-spinner-track': '' }),
-        React.createElement(
-          'span',
-          { 'data-mint-session-spinner-rotor': '' },
-          React.createElement(
-            'span',
-            { 'data-mint-session-spinner-clip': 'left' },
-            React.createElement('span', { 'data-mint-session-spinner-arc': '' }),
-          ),
-          React.createElement(
-            'span',
-            { 'data-mint-session-spinner-clip': 'right' },
-            React.createElement('span', { 'data-mint-session-spinner-arc': '' }),
-          ),
-        ),
+        React.createElement('span', { 'data-mint-session-spinner-halo': '', 'aria-hidden': 'true' }),
+        React.createElement('span', { 'data-mint-session-spinner-ring': '' }),
+        React.createElement('span', { 'data-mint-session-spinner-arc': '' }),
       )
     }
 
-    /** One Session's primary status: a DSH-style loader for running, a colored dot otherwise. */
+    /** One Session's primary status: a blue spinner for running, a colored dot otherwise. */
     function SessionStatusMarker({ tone, label }) {
       if (tone === 'running') return React.createElement(SessionSpinner, { label })
       return React.createElement('span', {
@@ -919,17 +1223,12 @@ window.__ModuleLoader__.load({
 
     /** The session list's action; it never takes keyboard focus away from the card. */
     function NewSessionButton({ label, onClick }) {
-      const [hovered, setHovered] = React.useState(false)
       return React.createElement(
         'button',
         {
           type: 'button',
           tabIndex: -1,
-          style: hovered
-            ? { ...styles.button, background: 'var(--dsw-alias-button-ghost-active-hover)' }
-            : styles.button,
-          onMouseEnter: () => setHovered(true),
-          onMouseLeave: () => setHovered(false),
+          'data-mint-new-session': '',
           onMouseDown: event => event.preventDefault(),
           onClick,
         },
@@ -944,42 +1243,92 @@ window.__ModuleLoader__.load({
     }
 
     /** One selectable row: the option semantics, hover, click and row ref both levels share. */
-    function OptionRow({ index, selected, controller, itemRefs, marker, title, detail, badge, trailing }) {
+    function OptionRow({
+      index,
+      selected,
+      controller,
+      itemRefs,
+      marker,
+      title,
+      detail,
+      badge,
+      trailing,
+      kind = 'workspace',
+    }) {
       return React.createElement(
         'div',
         {
           role: 'option',
           'aria-selected': selected,
-          style: styles.row(selected),
+          'data-mint-row': kind,
+          style: styles.row(kind),
           onMouseEnter: () => controller.hover(index),
           onClick: () => controller.activateAt(index),
           ref: node => {
             itemRefs.current[index] = node
           },
         },
+        React.createElement('span', { 'data-mint-row-highlight': '', 'aria-hidden': 'true' }),
+        React.createElement('span', { 'data-mint-row-beam': '', 'aria-hidden': 'true' }),
         React.createElement(
           'div',
-          { style: styles.text },
-          React.createElement('div', { style: styles.title }, marker, title),
-          detail === undefined ? null : React.createElement('div', { style: styles.path }, detail),
-        ),
-        badge ? React.createElement('span', { style: styles.badge }, badge) : null,
-        trailing,
-      )
-    }
-
-    /** The session level's header: Workspace title and path, New session action and key hints. */
-    function SessionHeader({ workspace, translate, newSessionKeys, onNewSession }) {
-      return React.createElement(
-        'div',
-        null,
-        React.createElement(
-          'div',
-          { style: styles.headerRow },
+          { style: styles.rowContent, 'data-mint-row-content': '' },
           React.createElement(
             'div',
             { style: styles.text },
-            React.createElement('div', { style: styles.headerTitle }, workspace.title),
+            React.createElement(
+              'div',
+              { style: styles.title },
+              kind === 'session'
+                ? React.createElement(
+                    'span',
+                    {
+                      style: styles.statusSlot,
+                      'data-mint-status-slot': '',
+                      'aria-hidden': marker === undefined || marker === null ? 'true' : undefined,
+                    },
+                    marker ?? null,
+                  )
+                : null,
+              title,
+            ),
+            detail === undefined ? null : React.createElement('div', { style: styles.path }, detail),
+          ),
+          badge ? React.createElement('span', { style: styles.badge }, badge) : null,
+          trailing,
+        ),
+      )
+    }
+
+    /** The session level's header: Workspace identity, New session, key hints and the session filter. */
+    function SessionHeader({ workspace, translate, newSessionKeys, onNewSession, filter }) {
+      return React.createElement(
+        'div',
+        { 'data-mint-session-head': '' },
+        React.createElement(
+          'div',
+          { style: styles.headerRow, 'data-mint-header-row': '' },
+          React.createElement(
+            'div',
+            { style: styles.text },
+            React.createElement(
+              'div',
+              { style: styles.headerTitleRow },
+              React.createElement(
+                'span',
+                { style: styles.pips, 'data-mint-level-pips': '', 'aria-hidden': 'true' },
+                React.createElement('span', {
+                  style: styles.pip(false),
+                  'data-mint-level-dot': 'workspaces',
+                }),
+                React.createElement('span', {
+                  style: styles.pip(true),
+                  'data-mint-level-dot': 'sessions',
+                  'data-mint-level-active': 'true',
+                }),
+              ),
+              React.createElement('div', { style: styles.headerTitle }, workspace.title),
+            ),
             React.createElement('div', { style: styles.path }, workspace.path),
           ),
           React.createElement(NewSessionButton, { label: translate('newSession'), onClick: onNewSession }),
@@ -991,34 +1340,70 @@ window.__ModuleLoader__.load({
           ' · ',
           translate('backHint'),
         ),
+        filter,
       )
     }
 
-    /** The workspace level's filter row. */
-    function FilterInput({ inputRef, query, translate, onChange }) {
+    /** One level's filter row; Workspaces and Sessions share the same input. */
+    function FilterInput({ inputRef, query, placeholder, ariaLabel, onChange }) {
       return React.createElement(
         'div',
-        { style: styles.inputRow },
+        { style: styles.inputRow, 'data-mint-search-row': '' },
         React.createElement(SearchIcon),
         React.createElement('input', {
           ref: inputRef,
           value: query,
-          placeholder: translate('placeholder'),
-          'aria-label': translate('ariaLabel'),
+          placeholder,
+          'aria-label': ariaLabel,
           autoComplete: 'off',
           spellCheck: false,
           style: styles.input,
           onChange,
         }),
-        React.createElement('span', { style: styles.hint }, '↵'),
+        React.createElement('span', { 'data-mint-key-hint': '', 'aria-hidden': 'true' }, '↵'),
+        React.createElement('span', { 'data-mint-focus-rail': '', 'aria-hidden': 'true' }),
       )
     }
 
-    /** The workspace level's placeholder text, or null when it has rows to show. */
+    /** Three quiet signal bars shown while the workspace list is loading. */
+    function LoadingBars() {
+      return React.createElement(
+        'span',
+        { 'data-mint-loading-bars': '', 'aria-hidden': 'true' },
+        [0, 1, 2].map(index =>
+          React.createElement('span', {
+            key: index,
+            'data-mint-loading-bar': String(index),
+            style: { animationDelay: `${index * 120}ms` },
+          }),
+        ),
+      )
+    }
+
+    /** A hairline page-position rail; it only shows when there is more than one page. */
+    function PageRail({ page, pageCount }) {
+      if (pageCount <= 1) return null
+      return React.createElement(
+        'span',
+        { 'data-mint-page-rail': '', 'aria-hidden': 'true' },
+        React.createElement('span', {
+          style: {
+            width: `calc(100% / ${pageCount})`,
+            transform: `translateX(${(page - 1) * 100}%)`,
+          },
+          'data-mint-page-thumb': '',
+        }),
+      )
+    }
+
+    /** The current level's placeholder text, or null when it has rows to show. */
     function emptyMessage(snapshot, translate) {
       if (snapshot.status === 'loading') return translate('loading')
       if (snapshot.status === 'error') return translate('failed')
-      if (snapshot.entries.length > 0) return null
+      if (snapshot.itemCount > 0) return null
+      if (snapshot.view === 'sessions') {
+        return translate(snapshot.sessionTotal === 0 ? 'emptySessions' : 'noMatchSessions')
+      }
       return translate(snapshot.total === 0 ? 'empty' : 'noMatch')
     }
 
@@ -1028,11 +1413,13 @@ window.__ModuleLoader__.load({
       const cardRef = React.useRef(null)
       const inputRef = React.useRef(null)
       const itemRefs = React.useRef([])
+      const previousViewRef = React.useRef(undefined)
+      const previousView = previousViewRef.current
 
       React.useEffect(() => {
         if (!snapshot.open) return undefined
         return afterPaint(() => {
-          const node = snapshot.view === 'sessions' ? cardRef.current : inputRef.current
+          const node = inputRef.current
           if (node && typeof node.focus === 'function') node.focus()
         })
       }, [snapshot.open, snapshot.view])
@@ -1042,11 +1429,29 @@ window.__ModuleLoader__.load({
         const node = itemRefs.current[snapshot.selected]
         if (node && typeof node.scrollIntoView === 'function')
           node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }, [snapshot.open, snapshot.view, snapshot.selected, snapshot.query, snapshot.page])
+      }, [
+        snapshot.open,
+        snapshot.view,
+        snapshot.selected,
+        snapshot.query,
+        snapshot.sessionQuery,
+        snapshot.itemCount,
+        snapshot.page,
+      ])
+
+      React.useEffect(() => {
+        previousViewRef.current = snapshot.open ? snapshot.view : undefined
+      }, [snapshot.open, snapshot.view])
 
       if (!snapshot.open) return null
 
       const inSessions = snapshot.view === 'sessions'
+      const direction =
+        previousView === undefined || previousView === snapshot.view
+          ? 'none'
+          : snapshot.view === 'sessions'
+            ? 'forward'
+            : 'back'
 
       const keyActions = {
         ArrowDown: () => controller.move(1),
@@ -1066,6 +1471,15 @@ window.__ModuleLoader__.load({
       }
 
       const onKeyDown = event => {
+        // IME composition owns these keys until the input commits its candidate.
+        if (
+          event.isComposing === true ||
+          event.keyCode === 229 ||
+          event.nativeEvent?.isComposing === true ||
+          event.nativeEvent?.keyCode === 229
+        ) {
+          return
+        }
         const run = keyActions[event.key]
         if (run === undefined) return
         event.preventDefault()
@@ -1079,19 +1493,32 @@ window.__ModuleLoader__.load({
             translate,
             newSessionKeys,
             onNewSession: () => controller.newSession(),
+            filter: React.createElement(FilterInput, {
+              inputRef,
+              query: snapshot.sessionQuery,
+              placeholder: translate('sessionPlaceholder'),
+              ariaLabel: translate('sessionAriaLabel'),
+              onChange: event => controller.setQuery(event.target.value),
+            }),
           })
         : React.createElement(FilterInput, {
             inputRef,
             query: snapshot.query,
-            translate,
+            placeholder: translate('placeholder'),
+            ariaLabel: translate('ariaLabel'),
             onChange: event => controller.setQuery(event.target.value),
           })
 
-      const message = inSessions ? null : emptyMessage(snapshot, translate)
+      const message = emptyMessage(snapshot, translate)
 
       const body =
         message !== null
-          ? React.createElement('div', { style: styles.message }, message)
+          ? React.createElement(
+              'div',
+              { style: styles.message, role: 'status', 'aria-live': 'polite' },
+              snapshot.status === 'loading' ? React.createElement(LoadingBars) : null,
+              message,
+            )
           : inSessions
             ? snapshot.sessions.map((row, index) => {
                 const tone = sessionTone(sessionStatuses.get(row.sessionId), row.running, row.lastTurnFailed)
@@ -1101,11 +1528,12 @@ window.__ModuleLoader__.load({
                   selected: index === snapshot.selected,
                   controller,
                   itemRefs,
+                  kind: 'session',
                   marker:
                     tone === undefined
                       ? null
                       : React.createElement(SessionStatusMarker, { tone, label: translate(toneLabel(tone)) }),
-                  title: row.title,
+                  title: highlighted(row.title, row.titleIndices, 'title'),
                   badge: row.isCurrent ? translate('current') : null,
                 })
               })
@@ -1116,6 +1544,7 @@ window.__ModuleLoader__.load({
                   selected: index === snapshot.selected,
                   controller,
                   itemRefs,
+                  kind: 'workspace',
                   marker: null,
                   title: highlighted(entry.row.title, entry.title, 'title'),
                   detail: highlighted(entry.row.path, entry.path, 'path'),
@@ -1129,11 +1558,20 @@ window.__ModuleLoader__.load({
           ? React.createElement(
               'div',
               { style: styles.footer, 'data-mint-pagination': '', role: 'status', 'aria-live': 'polite' },
-              translate('pagination', {
-                current: snapshot.page,
-                total: snapshot.pageCount,
-                totalItems: snapshot.itemCount,
-              }),
+              React.createElement(
+                'div',
+                { style: styles.footerLeft, 'data-mint-footer-left': '' },
+                React.createElement(PageRail, { page: snapshot.page, pageCount: snapshot.pageCount }),
+              ),
+              React.createElement(
+                'span',
+                { style: styles.paginationText },
+                translate('pagination', {
+                  current: snapshot.page,
+                  total: snapshot.pageCount,
+                  totalItems: snapshot.itemCount,
+                }),
+              ),
             )
           : null
 
@@ -1141,6 +1579,7 @@ window.__ModuleLoader__.load({
         'div',
         {
           [paletteMarker]: '',
+          'data-mint-view': snapshot.view,
           role: 'dialog',
           'aria-label': translate('ariaLabel'),
           tabIndex: -1,
@@ -1148,9 +1587,18 @@ window.__ModuleLoader__.load({
           style: styles.card,
           onKeyDown,
         },
-        React.createElement('style', null, SPINNER_CSS),
-        head,
-        React.createElement('div', { role: 'listbox', style: styles.list }, body),
+        React.createElement('style', null, PALETTE_CSS),
+        React.createElement(
+          'div',
+          {
+            key: snapshot.view,
+            'data-mint-view-body': '',
+            'data-mint-direction': direction,
+            style: styles.viewBody,
+          },
+          head,
+          React.createElement('div', { role: 'listbox', style: styles.list, 'data-mint-list': '' }, body),
+        ),
         pagination,
       )
     }
