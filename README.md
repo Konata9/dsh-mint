@@ -14,6 +14,12 @@ This project authorizes [DSH Plugin](https://dsh-plugin.org/) to index this repo
 
 The Desktop app is the primary target: the default `Opt/Alt + M` binding only applies there.
 
+## Demo
+
+![Opening the workspace switcher, filtering workspaces, opening a session list, filtering sessions, and starting a new session](docs/screenshots/demo.gif)
+
+The recording uses **Opt/Alt + M** to open the panel, filters workspaces with `tech`, clears the query to select `my-github`, and presses `Enter` to show its sessions. It then filters them with `dsh` and uses **⌘/Ctrl + Enter** to start a new session in that workspace.
+
 ## Screenshots
 
 ![The workspace list in the switch workspace panel](docs/screenshots/workspace-list-light.png)

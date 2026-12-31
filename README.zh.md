@@ -12,6 +12,12 @@
 
 本插件优先适配 Desktop 应用，`Opt/Alt + M` 默认键位只在 Desktop 生效。
 
+## 演示
+
+![打开 Workspace 切换面板、筛选 Workspace、进入 Session 列表、筛选会话并新建 Session 的 GIF 演示](docs/screenshots/demo.gif)
+
+录屏先用 **Opt/Alt + M** 打开面板，输入 `tech` 过滤 Workspace；清空查询后选中 `my-github`，按 `Enter` 进入它的 Session 列表。随后输入 `dsh` 过滤会话，再按 **⌘/Ctrl + Enter** 在该 Workspace 新建 Session。
+
 ## 截图
 
 ![切换 Workspace 面板的 Workspace 列表](docs/screenshots/workspace-list-light.png)
